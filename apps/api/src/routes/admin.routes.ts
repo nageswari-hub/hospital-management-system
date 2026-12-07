@@ -1,0 +1,114 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { authenticate, requireRoles } from '../middleware/auth.js';
+import { validateBody } from '../middleware/validate.js';
+import { ApiError, asyncHandler } from '../middleware/errorHandler.js';
+import { Department } from '../models/Department.js';
+import { Doctor } from '../models/Doctor.js';
+import { User } from '../models/User.js';
+import { AuditLog } from '../models/AuditLog.js';
+import { recordAudit } from '../utils/audit.js';
+
+export const adminRouter = Router();
+
+const departmentSchema = z.object({
+  code: z.string().min(2),
+  name: z.string().min(2),
+  floor: z.string().min(1),
+  headDoctorName: z.string().optional(),
+  phoneExtension: z.string().optional(),
+});
+
+adminRouter.get(
+  '/departments',
+  authenticate,
+  asyncHandler(async (_req, res) => {
+    const departments = await Department.find().sort({ name: 1 }).lean();
+    res.json({ data: departments });
+  })
+);
+
+adminRouter.post(
+  '/departments',
+  authenticate,
+  requireRoles('ADMIN'),
+  validateBody(departmentSchema),
+  asyncHandler(async (req, res) => {
+    const dept = await Department.create(req.body);
+    await recordAudit({
+      actorId: req.user?.userId,
+      actorName: req.user?.fullName ?? 'Admin',
+      actorRole: 'ADMIN',
+      action: 'CREATE_DEPARTMENT',
+      entityType: 'Department',
+      entityId: String(dept._id),
+      summary: `Created department ${dept.name} (${dept.code})`,
+    });
+    res.status(201).json({ data: dept });
+  })
+);
+
+adminRouter.get(
+  '/doctors',
+  authenticate,
+  asyncHandler(async (_req, res) => {
+    const doctors = await Doctor.find().populate('departmentId', 'name code floor').sort({ fullName: 1 }).lean();
+    res.json({ data: doctors });
+  })
+);
+
+adminRouter.get(
+  '/users',
+  authenticate,
+  requireRoles('ADMIN'),
+  asyncHandler(async (_req, res) => {
+    const users = await User.find({}, { passwordHash: 0 })
+      .populate('departmentId', 'name')
+      .sort({ role: 1, fullName: 1 })
+      .lean();
+    res.json({ data: users });
+  })
+);
+
+adminRouter.patch(
+  '/users/:id/toggle',
+  authenticate,
+  requireRoles('ADMIN'),
+  asyncHandler(async (req, res) => {
+    const user = await User.findById(req.params.id);
+    if (!user) throw new ApiError(404, 'USER_NOT_FOUND', 'User not found');
+    user.status = user.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
+    await user.save();
+
+    await recordAudit({
+      actorId: req.user?.userId,
+      actorName: req.user?.fullName ?? 'Admin',
+      actorRole: 'ADMIN',
+      action: 'TOGGLE_USER_STATUS',
+      entityType: 'User',
+      entityId: String(user._id),
+      summary: `Set ${user.email} status to ${user.status}`,
+    });
+
+    res.json({
+      data: {
+        _id: user._id,
+        email: user.email,
+        fullName: user.fullName,
+        role: user.role,
+        status: user.status,
+      },
+    });
+  })
+);
+
+adminRouter.get(
+  '/audit-logs',
+  authenticate,
+  requireRoles('ADMIN'),
+  asyncHandler(async (req, res) => {
+    const limit = Math.min(100, Number(req.query.limit ?? 40));
+    const logs = await AuditLog.find().sort({ createdAt: -1 }).limit(limit).lean();
+    res.json({ data: logs });
+  })
+);

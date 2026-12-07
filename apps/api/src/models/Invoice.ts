@@ -1,0 +1,79 @@
+import mongoose, { Schema, type Document } from 'mongoose';
+
+export interface IInvoiceItem {
+  category: 'CONSULTATION' | 'BED' | 'LAB' | 'PHARMACY' | 'PROCEDURE';
+  description: string;
+  qty: number;
+  unitPriceMinor: number;
+  totalMinor: number;
+}
+
+export interface IPaymentEntry {
+  method: 'CASH' | 'CARD' | 'UPI' | 'INSURANCE' | 'ONLINE_GATEWAY';
+  amountMinor: number;
+  referenceId: string;
+  paidAt: Date;
+  recordedByName: string;
+}
+
+export interface IInvoice extends Document {
+  invoiceNumber: string;
+  patientId: mongoose.Types.ObjectId;
+  departmentName: string;
+  items: IInvoiceItem[];
+  subtotalMinor: number;
+  taxMinor: number;
+  discountMinor: number;
+  totalMinor: number;
+  paidMinor: number;
+  status: 'UNPAID' | 'PARTIAL' | 'PAID' | 'REFUNDED';
+  payments: IPaymentEntry[];
+  dueDate: Date;
+}
+
+const invoiceSchema = new Schema<IInvoice>(
+  {
+    invoiceNumber: { type: String, required: true, unique: true, uppercase: true, trim: true },
+    patientId: { type: Schema.Types.ObjectId, ref: 'Patient', required: true },
+    departmentName: { type: String, required: true, default: 'General' },
+    items: [
+      {
+        category: {
+          type: String,
+          enum: ['CONSULTATION', 'BED', 'LAB', 'PHARMACY', 'PROCEDURE'],
+          required: true,
+        },
+        description: { type: String, required: true },
+        qty: { type: Number, required: true, min: 1 },
+        unitPriceMinor: { type: Number, required: true, min: 0 },
+        totalMinor: { type: Number, required: true, min: 0 },
+      },
+    ],
+    subtotalMinor: { type: Number, required: true, min: 0 },
+    taxMinor: { type: Number, required: true, min: 0, default: 0 },
+    discountMinor: { type: Number, required: true, min: 0, default: 0 },
+    totalMinor: { type: Number, required: true, min: 0 },
+    paidMinor: { type: Number, required: true, min: 0, default: 0 },
+    status: { type: String, enum: ['UNPAID', 'PARTIAL', 'PAID', 'REFUNDED'], default: 'UNPAID' },
+    payments: [
+      {
+        method: {
+          type: String,
+          enum: ['CASH', 'CARD', 'UPI', 'INSURANCE', 'ONLINE_GATEWAY'],
+          required: true,
+        },
+        amountMinor: { type: Number, required: true, min: 1 },
+        referenceId: { type: String, required: true },
+        paidAt: { type: Date, default: Date.now },
+        recordedByName: { type: String, required: true },
+      },
+    ],
+    dueDate: { type: Date, required: true },
+  },
+  { timestamps: true }
+);
+
+invoiceSchema.index({ patientId: 1, createdAt: -1 });
+invoiceSchema.index({ status: 1, createdAt: -1 });
+
+export const Invoice = mongoose.model<IInvoice>('Invoice', invoiceSchema);

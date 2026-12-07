@@ -1,0 +1,171 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { authenticate, requireRoles } from '../middleware/auth.js';
+import { validateBody } from '../middleware/validate.js';
+import { ApiError, asyncHandler } from '../middleware/errorHandler.js';
+import { Patient } from '../models/Patient.js';
+import { Appointment } from '../models/Appointment.js';
+import { Consultation } from '../models/Consultation.js';
+import { VitalRecord } from '../models/VitalRecord.js';
+import { LabOrder } from '../models/LabOrder.js';
+import { Prescription } from '../models/Prescription.js';
+import { Invoice } from '../models/Invoice.js';
+import { recordAudit } from '../utils/audit.js';
+
+export const patientRouter = Router();
+
+const createPatientSchema = z.object({
+  fullName: z.string().min(2),
+  dateOfBirth: z.string(),
+  gender: z.enum(['MALE', 'FEMALE', 'OTHER']),
+  bloodGroup: z.enum(['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']),
+  phone: z.string().min(7),
+  email: z.string().email().optional().or(z.literal('')),
+  address: z.string().min(3),
+  allergies: z.array(z.string()).optional(),
+  emergencyContact: z.object({
+    name: z.string().min(2),
+    relation: z.string().min(2),
+    phone: z.string().min(7),
+  }),
+  insurance: z
+    .object({
+      provider: z.string(),
+      policyNumber: z.string(),
+    })
+    .optional(),
+  careStatus: z.enum(['OPD', 'IPD', 'DISCHARGED']).optional(),
+});
+
+patientRouter.get(
+  '/',
+  authenticate,
+  requireRoles('ADMIN', 'DOCTOR', 'NURSE', 'RECEPTIONIST', 'LAB_TECH', 'PHARMACIST', 'BILLING'),
+  asyncHandler(async (req, res) => {
+    const search = String(req.query.q ?? '').trim();
+    const status = String(req.query.status ?? '').trim();
+
+    const filter: Record<string, unknown> = {};
+    if (status) filter.careStatus = status;
+    if (search) {
+      filter.$or = [
+        { fullName: { $regex: search, $options: 'i' } },
+        { mrn: { $regex: search, $options: 'i' } },
+        { phone: { $regex: search, $options: 'i' } },
+      ];
+    }
+
+    const patients = await Patient.find(filter)
+      .populate('primaryDoctorId', 'fullName specialization')
+      .sort({ createdAt: -1 })
+      .lean();
+
+    res.json({ data: patients });
+  })
+);
+
+patientRouter.post(
+  '/',
+  authenticate,
+  requireRoles('ADMIN', 'RECEPTIONIST', 'DOCTOR'),
+  validateBody(createPatientSchema),
+  asyncHandler(async (req, res) => {
+    const count = await Patient.countDocuments();
+    const mrn = `MRN-${String(1001 + count + Math.floor(Math.random() * 10)).padStart(5, '0')}`;
+
+    const patient = await Patient.create({
+      ...req.body,
+      mrn,
+      email: req.body.email || undefined,
+      dateOfBirth: new Date(req.body.dateOfBirth),
+    });
+
+    await recordAudit({
+      actorId: req.user?.userId,
+      actorName: req.user?.fullName ?? 'System',
+      actorRole: req.user?.role ?? 'RECEPTIONIST',
+      action: 'CREATE_PATIENT',
+      entityType: 'Patient',
+      entityId: String(patient._id),
+      summary: `Registered patient ${patient.fullName} (${patient.mrn})`,
+    });
+
+    res.status(201).json({ data: patient });
+  })
+);
+
+patientRouter.get(
+  '/my-portal',
+  authenticate,
+  requireRoles('PATIENT'),
+  asyncHandler(async (req, res) => {
+    const patient =
+      (req.user?.patientId ? await Patient.findById(req.user.patientId).lean() : null) ??
+      (await Patient.findOne({ userId: req.user?.userId }).lean()) ??
+      (await Patient.findOne({ email: req.user?.email }).lean());
+
+    if (!patient) {
+      throw new ApiError(404, 'PATIENT_NOT_FOUND', 'Patient profile not linked to this account');
+    }
+
+    const [appointments, consultations, vitals, labOrders, prescriptions, invoices] = await Promise.all([
+      Appointment.find({ patientId: patient._id })
+        .populate('doctorId', 'fullName specialization')
+        .populate('departmentId', 'name')
+        .sort({ scheduledAt: -1 })
+        .lean(),
+      Consultation.find({ patientId: patient._id })
+        .populate('doctorId', 'fullName specialization')
+        .sort({ createdAt: -1 })
+        .lean(),
+      VitalRecord.find({ patientId: patient._id }).sort({ createdAt: -1 }).limit(10).lean(),
+      LabOrder.find({ patientId: patient._id }).sort({ createdAt: -1 }).lean(),
+      Prescription.find({ patientId: patient._id })
+        .populate('doctorId', 'fullName')
+        .sort({ createdAt: -1 })
+        .lean(),
+      Invoice.find({ patientId: patient._id }).sort({ createdAt: -1 }).lean(),
+    ]);
+
+    res.json({
+      data: {
+        patient,
+        appointments,
+        consultations,
+        vitals,
+        labOrders,
+        prescriptions,
+        invoices,
+      },
+    });
+  })
+);
+
+patientRouter.get(
+  '/:id',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    if (req.user?.role === 'PATIENT' && req.user.patientId !== id) {
+      throw new ApiError(403, 'FORBIDDEN', 'Patients can only view their own medical records');
+    }
+
+    const patient = await Patient.findById(id).populate('primaryDoctorId', 'fullName specialization').lean();
+    if (!patient) {
+      throw new ApiError(404, 'PATIENT_NOT_FOUND', 'Patient not found');
+    }
+
+    const [appointments, consultations, vitals, labOrders, prescriptions, invoices] = await Promise.all([
+      Appointment.find({ patientId: id }).populate('doctorId', 'fullName').sort({ scheduledAt: -1 }).lean(),
+      Consultation.find({ patientId: id }).populate('doctorId', 'fullName').sort({ createdAt: -1 }).lean(),
+      VitalRecord.find({ patientId: id }).sort({ createdAt: -1 }).limit(10).lean(),
+      LabOrder.find({ patientId: id }).sort({ createdAt: -1 }).lean(),
+      Prescription.find({ patientId: id }).populate('doctorId', 'fullName').sort({ createdAt: -1 }).lean(),
+      Invoice.find({ patientId: id }).sort({ createdAt: -1 }).lean(),
+    ]);
+
+    res.json({
+      data: { patient, appointments, consultations, vitals, labOrders, prescriptions, invoices },
+    });
+  })
+);

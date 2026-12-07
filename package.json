@@ -1,0 +1,22 @@
+{
+  "name": "hospital-management-system",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MedCore HMS — Full-Stack Hospital Management System with 8 Role-Based Dashboards & MongoDB Atlas Cloud",
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently \"npm run dev:api\" \"npm run dev:web\"",
+    "dev:api": "npm --workspace=apps/api run dev",
+    "dev:web": "npm --workspace=apps/web run dev",
+    "build": "npm --workspace=apps/api run build && npm --workspace=apps/web run build",
+    "seed": "npm --workspace=apps/api run seed",
+    "test": "npm --workspace=apps/api run test",
+    "lint": "npm --workspace=apps/api run typecheck && npm --workspace=apps/web run typecheck",
+    "pdf": "python scripts/generate_blueprint_pdf.py"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

@@ -1,0 +1,138 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { authenticate, requireRoles } from '../middleware/auth.js';
+import { validateBody } from '../middleware/validate.js';
+import { ApiError, asyncHandler } from '../middleware/errorHandler.js';
+import { Appointment } from '../models/Appointment.js';
+import { Doctor } from '../models/Doctor.js';
+import { Patient } from '../models/Patient.js';
+import { recordAudit } from '../utils/audit.js';
+
+export const appointmentRouter = Router();
+
+const createAppointmentSchema = z.object({
+  patientId: z.string().min(10).optional(),
+  doctorId: z.string().min(10),
+  scheduledAt: z.string(),
+  slotLabel: z.string().min(3),
+  visitType: z.enum(['OPD', 'FOLLOW_UP', 'EMERGENCY']).default('OPD'),
+  priority: z.enum(['NORMAL', 'URGENT', 'EMERGENCY']).default('NORMAL'),
+  reason: z.string().min(3),
+});
+
+const statusSchema = z.object({
+  status: z.enum(['SCHEDULED', 'CHECKED_IN', 'IN_CONSULTATION', 'COMPLETED', 'CANCELLED']),
+});
+
+appointmentRouter.get(
+  '/',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const filter: Record<string, unknown> = {};
+    if (req.user?.role === 'PATIENT' && req.user.patientId) {
+      filter.patientId = req.user.patientId;
+    } else if (req.user?.role === 'DOCTOR' && req.query.mine === 'true' && req.user.doctorId) {
+      filter.doctorId = req.user.doctorId;
+    }
+    if (req.query.status) filter.status = req.query.status;
+
+    const appointments = await Appointment.find(filter)
+      .populate('patientId', 'mrn fullName gender bloodGroup phone careStatus allergies')
+      .populate('doctorId', 'fullName specialization consultationFeeMinor')
+      .populate('departmentId', 'name code')
+      .sort({ scheduledAt: -1 })
+      .lean();
+
+    res.json({ data: appointments });
+  })
+);
+
+appointmentRouter.post(
+  '/',
+  authenticate,
+  requireRoles('ADMIN', 'RECEPTIONIST', 'DOCTOR', 'PATIENT'),
+  validateBody(createAppointmentSchema),
+  asyncHandler(async (req, res) => {
+    const resolvedPatientId =
+      req.user?.role === 'PATIENT' ? req.user.patientId : req.body.patientId;
+    if (!resolvedPatientId) {
+      throw new ApiError(400, 'PATIENT_REQUIRED', 'patientId is required');
+    }
+
+    const [patient, doctor] = await Promise.all([
+      Patient.findById(resolvedPatientId),
+      Doctor.findById(req.body.doctorId),
+    ]);
+    if (!patient) throw new ApiError(404, 'PATIENT_NOT_FOUND', 'Patient not found');
+    if (!doctor) throw new ApiError(404, 'DOCTOR_NOT_FOUND', 'Doctor not found');
+
+    const count = await Appointment.countDocuments();
+    const tokenNumber = `TKN-${String(101 + count).padStart(4, '0')}`;
+
+    const appointment = await Appointment.create({
+      tokenNumber,
+      patientId: patient._id,
+      doctorId: doctor._id,
+      departmentId: doctor.departmentId,
+      scheduledAt: new Date(req.body.scheduledAt),
+      slotLabel: req.body.slotLabel,
+      visitType: req.body.visitType,
+      priority: req.body.priority,
+      reason: req.body.reason,
+      status: req.body.visitType === 'EMERGENCY' ? 'CHECKED_IN' : 'SCHEDULED',
+    });
+
+    await recordAudit({
+      actorId: req.user?.userId,
+      actorName: req.user?.fullName ?? 'System',
+      actorRole: req.user?.role ?? 'RECEPTIONIST',
+      action: 'BOOK_APPOINTMENT',
+      entityType: 'Appointment',
+      entityId: String(appointment._id),
+      summary: `Booked ${tokenNumber} for ${patient.fullName} with ${doctor.fullName}`,
+    });
+
+    const populated = await Appointment.findById(appointment._id)
+      .populate('patientId', 'mrn fullName gender bloodGroup phone')
+      .populate('doctorId', 'fullName specialization')
+      .populate('departmentId', 'name')
+      .lean();
+
+    res.status(201).json({ data: populated });
+  })
+);
+
+appointmentRouter.patch(
+  '/:id/status',
+  authenticate,
+  requireRoles('ADMIN', 'RECEPTIONIST', 'DOCTOR', 'NURSE', 'PATIENT'),
+  validateBody(statusSchema),
+  asyncHandler(async (req, res) => {
+    const appt = await Appointment.findById(req.params.id);
+    if (!appt) throw new ApiError(404, 'APPOINTMENT_NOT_FOUND', 'Appointment not found');
+
+    if (req.user?.role === 'PATIENT') {
+      if (String(appt.patientId) !== req.user.patientId || req.body.status !== 'CANCELLED') {
+        throw new ApiError(403, 'FORBIDDEN', 'Patients can only cancel their own appointments');
+      }
+    }
+
+    appt.status = req.body.status;
+    if (req.body.status === 'CHECKED_IN' && !appt.checkedInAt) {
+      appt.checkedInAt = new Date();
+    }
+    await appt.save();
+
+    await recordAudit({
+      actorId: req.user?.userId,
+      actorName: req.user?.fullName ?? 'System',
+      actorRole: req.user?.role ?? 'STAFF',
+      action: 'UPDATE_APPOINTMENT_STATUS',
+      entityType: 'Appointment',
+      entityId: String(appt._id),
+      summary: `Appointment ${appt.tokenNumber} moved to ${appt.status}`,
+    });
+
+    res.json({ data: appt });
+  })
+);

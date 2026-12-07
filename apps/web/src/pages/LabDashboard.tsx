@@ -1,0 +1,220 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { AlertTriangle, CheckCircle2, Clock, FlaskConical } from 'lucide-react';
+import { AppShell } from '../components/AppShell';
+import { KpiCard } from '../components/KpiCard';
+import { DonutChartCard } from '../components/Charts';
+import { StatusBadge } from '../components/StatusBadge';
+import { Modal } from '../components/Modal';
+import { apiRequest, formatINR } from '../lib/api';
+import type { DashboardOverview, LabOrderRecord } from '../lib/types';
+
+export function LabDashboard() {
+  const [overview, setOverview] = useState<DashboardOverview | null>(null);
+  const [orders, setOrders] = useState<LabOrderRecord[]>([]);
+  const [editingOrder, setEditingOrder] = useState<LabOrderRecord | null>(null);
+  const [form, setForm] = useState({
+    sampleStatus: 'COMPLETED',
+    resultValue: '',
+    referenceRange: '',
+    unit: '',
+    flag: 'NORMAL',
+  });
+
+  async function load() {
+    const [ov, labOrders] = await Promise.all([
+      apiRequest<DashboardOverview>('/dashboard/overview'),
+      apiRequest<LabOrderRecord[]>('/lab/orders'),
+    ]);
+    setOverview(ov);
+    setOrders(labOrders);
+  }
+
+  useEffect(() => {
+    load().catch(console.error);
+  }, []);
+
+  async function advanceStage(order: LabOrderRecord, nextStage: 'COLLECTED' | 'PROCESSING') {
+    await apiRequest(`/lab/orders/${order._id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ sampleStatus: nextStage }),
+    });
+    await load();
+  }
+
+  async function submitResult(e: FormEvent) {
+    e.preventDefault();
+    if (!editingOrder) return;
+    await apiRequest(`/lab/orders/${editingOrder._id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(form),
+    });
+    setEditingOrder(null);
+    await load();
+  }
+
+  const pending = orders.filter((o) => o.sampleStatus !== 'COMPLETED').length;
+  const critical = orders.filter((o) => o.flag === 'CRITICAL').length;
+  const completed = orders.filter((o) => o.sampleStatus === 'COMPLETED').length;
+
+  return (
+    <AppShell
+      title="Laboratory & Diagnostics Dashboard"
+      subtitle="Sample collection tracking, analyzer workflow, reference-range validation & critical result alerts"
+      dbStatus={overview?.dbStatus}
+    >
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <KpiCard title="Total Lab Orders" value={orders.length} icon={FlaskConical} tone="navy" />
+        <KpiCard title="Pending Processing" value={pending} icon={Clock} tone="amber" />
+        <KpiCard title="Critical Values" value={critical} icon={AlertTriangle} tone="rose" />
+        <KpiCard title="Verified Reports" value={completed} icon={CheckCircle2} tone="teal" />
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="lg:col-span-8 bg-white rounded-xl border border-slate-200 p-5">
+          <h3 className="text-sm font-semibold text-slate-900 mb-3">Diagnostics Worklist</h3>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-slate-500 uppercase">
+                  <th className="py-2 pr-3">Order</th>
+                  <th className="py-2 pr-3">Patient & Test</th>
+                  <th className="py-2 pr-3">Priority</th>
+                  <th className="py-2 pr-3">Stage</th>
+                  <th className="py-2 pr-3">Result</th>
+                  <th className="py-2 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {orders.map((o) => (
+                  <tr key={o._id}>
+                    <td className="py-3 pr-3 font-mono font-semibold text-slate-900">
+                      {o.orderCode}
+                      <div className="text-[10px] text-slate-400 font-sans">{formatINR(o.priceMinor)}</div>
+                    </td>
+                    <td className="py-3 pr-3">
+                      <div className="font-semibold text-slate-900">{o.testName}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {o.patientId?.fullName} ({o.patientId?.mrn}) • {o.category}
+                      </div>
+                    </td>
+                    <td className="py-3 pr-3"><StatusBadge value={o.priority} /></td>
+                    <td className="py-3 pr-3"><StatusBadge value={o.sampleStatus} /></td>
+                    <td className="py-3 pr-3">
+                      {o.resultValue ? (
+                        <div>
+                          <span className="font-semibold">{o.resultValue} {o.unit}</span>
+                          <div className="mt-0.5"><StatusBadge value={o.flag} /></div>
+                        </div>
+                      ) : (
+                        <StatusBadge value={o.flag} />
+                      )}
+                    </td>
+                    <td className="py-3 text-right space-x-1.5">
+                      {o.sampleStatus === 'ORDERED' && (
+                        <button
+                          type="button"
+                          onClick={() => advanceStage(o, 'COLLECTED')}
+                          className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-medium"
+                        >
+                          Collect
+                        </button>
+                      )}
+                      {o.sampleStatus === 'COLLECTED' && (
+                        <button
+                          type="button"
+                          onClick={() => advanceStage(o, 'PROCESSING')}
+                          className="px-2.5 py-1 rounded-lg border border-amber-200 bg-amber-50 text-amber-700 text-[11px] font-medium"
+                        >
+                          Process
+                        </button>
+                      )}
+                      {o.sampleStatus !== 'COMPLETED' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingOrder(o);
+                            setForm({
+                              sampleStatus: 'COMPLETED',
+                              resultValue: o.resultValue ?? '',
+                              referenceRange: o.referenceRange ?? '',
+                              unit: o.unit ?? '',
+                              flag: 'NORMAL',
+                            });
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-semibold"
+                        >
+                          Verify Result
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="lg:col-span-4 space-y-5">
+          <DonutChartCard
+            title="Tests by Lab Specialty"
+            subtitle="Distribution of diagnostic workload"
+            segments={(overview?.charts.labByCategory ?? []).map((c, idx) => ({
+              label: c.category,
+              value: c.count,
+              color: ['#0D9488', '#0F2942', '#6366F1', '#F59E0B', '#E11D48'][idx % 5],
+            }))}
+          />
+        </div>
+      </div>
+
+      <Modal
+        open={!!editingOrder}
+        title={`Publish Lab Result — ${editingOrder?.orderCode ?? ''}`}
+        onClose={() => setEditingOrder(null)}
+      >
+        <form onSubmit={submitResult} className="space-y-3">
+          <div className="text-xs text-slate-600">
+            Test: <strong>{editingOrder?.testName}</strong> for <strong>{editingOrder?.patientId?.fullName}</strong>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <input
+              required
+              placeholder="Result (e.g. 13.8)"
+              value={form.resultValue}
+              onChange={(e) => setForm({ ...form, resultValue: e.target.value })}
+              className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            />
+            <input
+              placeholder="Unit (g/dL)"
+              value={form.unit}
+              onChange={(e) => setForm({ ...form, unit: e.target.value })}
+              className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            />
+            <input
+              placeholder="Ref Range"
+              value={form.referenceRange}
+              onChange={(e) => setForm({ ...form, referenceRange: e.target.value })}
+              className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Clinical Flag</label>
+            <select
+              value={form.flag}
+              onChange={(e) => setForm({ ...form, flag: e.target.value })}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            >
+              <option value="NORMAL">NORMAL</option>
+              <option value="HIGH">HIGH</option>
+              <option value="LOW">LOW</option>
+              <option value="CRITICAL">CRITICAL</option>
+            </select>
+          </div>
+          <button type="submit" className="w-full py-2.5 rounded-xl bg-teal-600 text-white text-sm font-semibold">
+            Verify & Publish Report
+          </button>
+        </form>
+      </Modal>
+    </AppShell>
+  );
+}
