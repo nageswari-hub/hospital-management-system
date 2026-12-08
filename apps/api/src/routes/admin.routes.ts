@@ -48,6 +48,31 @@ adminRouter.post(
   })
 );
 
+adminRouter.patch(
+  '/departments/:id/toggle',
+  authenticate,
+  requireRoles('ADMIN'),
+  asyncHandler(async (req, res) => {
+    const dept = await Department.findById(req.params.id);
+    if (!dept) throw new ApiError(404, 'DEPARTMENT_NOT_FOUND', 'Department not found');
+
+    dept.active = !dept.active;
+    await dept.save();
+
+    await recordAudit({
+      actorId: req.user?.userId,
+      actorName: req.user?.fullName ?? 'Admin',
+      actorRole: 'ADMIN',
+      action: 'TOGGLE_DEPARTMENT_STATUS',
+      entityType: 'Department',
+      entityId: String(dept._id),
+      summary: `Set department ${dept.code} active=${dept.active}`,
+    });
+
+    res.json({ data: dept });
+  })
+);
+
 adminRouter.get(
   '/doctors',
   authenticate,
