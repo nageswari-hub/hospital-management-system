@@ -43,10 +43,14 @@ patientRouter.get(
   requireRoles('ADMIN', 'DOCTOR', 'NURSE', 'RECEPTIONIST', 'LAB_TECH', 'PHARMACIST', 'BILLING'),
   asyncHandler(async (req, res) => {
     const search = String(req.query.q ?? '').trim();
-    const status = String(req.query.status ?? '').trim();
+    const status = String(req.query.status ?? '').trim().toUpperCase();
+    const bloodGroup = String(req.query.bloodGroup ?? '').trim().toUpperCase();
+    const gender = String(req.query.gender ?? '').trim().toUpperCase();
 
     const filter: Record<string, unknown> = {};
     if (status) filter.careStatus = status;
+    if (bloodGroup) filter.bloodGroup = bloodGroup;
+    if (gender) filter.gender = gender;
     if (search) {
       filter.$or = [
         { fullName: { $regex: search, $options: 'i' } },
