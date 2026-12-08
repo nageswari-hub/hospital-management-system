@@ -112,7 +112,11 @@ adminRouter.get(
   requireRoles('ADMIN'),
   asyncHandler(async (req, res) => {
     const limit = Math.min(100, Number(req.query.limit ?? 40));
-    const logs = await AuditLog.find().sort({ createdAt: -1 }).limit(limit).lean();
+    const filter: Record<string, unknown> = {};
+    if (req.query.action) filter.action = String(req.query.action).toUpperCase();
+    if (req.query.entityType) filter.entityType = String(req.query.entityType);
+
+    const logs = await AuditLog.find(filter).sort({ createdAt: -1 }).limit(limit).lean();
     res.json({ data: logs });
   })
 );
