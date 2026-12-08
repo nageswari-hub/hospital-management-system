@@ -62,24 +62,39 @@ export function AdminDashboard() {
   }, []);
 
   async function handleToggleUser(id: string) {
-    await apiRequest(`/admin/users/${id}/toggle`, { method: 'PATCH' });
-    await load();
+    setError('');
+    try {
+      await apiRequest(`/admin/users/${id}/toggle`, { method: 'PATCH' });
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
   }
 
   async function handleToggleDept(id: string) {
-    await apiRequest(`/admin/departments/${id}/toggle`, { method: 'PATCH' });
-    await load();
+    setError('');
+    try {
+      await apiRequest(`/admin/departments/${id}/toggle`, { method: 'PATCH' });
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
   }
 
   async function handleCreateDept(e: FormEvent) {
     e.preventDefault();
-    await apiRequest('/admin/departments', {
-      method: 'POST',
-      body: JSON.stringify(deptForm),
-    });
-    setDeptForm({ code: '', name: '', floor: '', headDoctorName: '' });
-    setDeptModal(false);
-    await load();
+    setError('');
+    try {
+      await apiRequest('/admin/departments', {
+        method: 'POST',
+        body: JSON.stringify(deptForm),
+      });
+      setDeptForm({ code: '', name: '', floor: '', headDoctorName: '' });
+      setDeptModal(false);
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
   }
 
   const k = overview?.kpis;
@@ -100,7 +115,12 @@ export function AdminDashboard() {
       subtitle="Enterprise clinical KPIs, MongoDB Atlas health, ward capacity, staff RBAC & immutable audit trail"
       dbStatus={overview?.dbStatus}
     >
-      {error && <div className="p-3 rounded-xl bg-rose-50 text-rose-700 text-sm">{error}</div>}
+      {error && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError('')} className="font-semibold underline">Dismiss</button>
+        </div>
+      )}
 
       {/* KPI Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
