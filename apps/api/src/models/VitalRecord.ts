@@ -2,32 +2,56 @@ import mongoose, { Schema, type Document } from 'mongoose';
 
 export interface IVitalRecord extends Document {
   patientId: mongoose.Types.ObjectId;
-  recordedByName: string;
-  bpSystolic: number;
-  bpDiastolic: number;
+  recordedBy?: mongoose.Types.ObjectId;
+  recordedByName?: string;
+  systolicBP: number;
+  diastolicBP: number;
+  bpSystolic?: number;
+  bpDiastolic?: number;
   heartRate: number;
   spo2: number;
-  temperatureC: number;
-  respiratoryRate: number;
+  temperature: number;
+  temperatureC?: number;
+  respiratoryRate?: number;
   notes?: string;
+  recordedAt: Date;
   createdAt: Date;
+  updatedAt: Date;
 }
 
 const vitalRecordSchema = new Schema<IVitalRecord>(
   {
     patientId: { type: Schema.Types.ObjectId, ref: 'Patient', required: true },
-    recordedByName: { type: String, required: true, trim: true },
-    bpSystolic: { type: Number, required: true, min: 40, max: 300 },
-    bpDiastolic: { type: Number, required: true, min: 20, max: 200 },
-    heartRate: { type: Number, required: true, min: 20, max: 250 },
-    spo2: { type: Number, required: true, min: 50, max: 100 },
-    temperatureC: { type: Number, required: true, min: 30, max: 45 },
-    respiratoryRate: { type: Number, required: true, min: 5, max: 60 },
+    recordedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    recordedByName: { type: String, trim: true },
+    systolicBP: { type: Number, required: true },
+    diastolicBP: { type: Number, required: true },
+    bpSystolic: { type: Number },
+    bpDiastolic: { type: Number },
+    heartRate: { type: Number, required: true },
+    spo2: { type: Number, required: true },
+    temperature: { type: Number, required: true },
+    temperatureC: { type: Number },
+    respiratoryRate: { type: Number },
     notes: { type: String, trim: true },
+    recordedAt: { type: Date, default: Date.now },
   },
   { timestamps: true }
 );
 
+vitalRecordSchema.pre('validate', function () {
+  if (this.systolicBP === undefined && this.bpSystolic !== undefined) {
+    this.systolicBP = this.bpSystolic;
+  }
+  if (this.diastolicBP === undefined && this.bpDiastolic !== undefined) {
+    this.diastolicBP = this.bpDiastolic;
+  }
+  if (this.temperature === undefined && this.temperatureC !== undefined) {
+    this.temperature = this.temperatureC;
+  }
+});
+
+vitalRecordSchema.index({ recordedAt: -1 });
 vitalRecordSchema.index({ patientId: 1, createdAt: -1 });
 
 export const VitalRecord = mongoose.model<IVitalRecord>('VitalRecord', vitalRecordSchema);
