@@ -1,54 +1,89 @@
 import mongoose, { Schema, type Document } from 'mongoose';
 
+export type LabPriority = 'ROUTINE' | 'URGENT' | 'STAT';
+export type LabStage = 'ordered' | 'collected' | 'processing' | 'verified';
+export type LabSampleStatus = 'ORDERED' | 'COLLECTED' | 'PROCESSING' | 'COMPLETED';
+export type LabCategory = 'HEMATOLOGY' | 'BIOCHEMISTRY' | 'RADIOLOGY' | 'MICROBIOLOGY' | 'CARDIOLOGY';
+export type LabFlag = 'NORMAL' | 'ABNORMAL' | 'CRITICAL' | 'PENDING' | 'HIGH' | 'LOW';
+
 export interface ILabOrder extends Document {
-  orderCode: string;
+  labCode: string;
+  orderCode?: string;
   patientId: mongoose.Types.ObjectId;
-  doctorId: mongoose.Types.ObjectId;
+  orderedBy?: mongoose.Types.ObjectId;
+  doctorId?: mongoose.Types.ObjectId;
+  consultationId?: mongoose.Types.ObjectId;
   testName: string;
-  category: 'HEMATOLOGY' | 'BIOCHEMISTRY' | 'RADIOLOGY' | 'MICROBIOLOGY' | 'CARDIOLOGY';
-  priority: 'ROUTINE' | 'STAT';
-  sampleStatus: 'ORDERED' | 'COLLECTED' | 'PROCESSING' | 'COMPLETED';
-  resultValue?: string;
-  referenceRange?: string;
+  specialty: string;
+  category: LabCategory;
+  priority: LabPriority;
+  stage: LabStage;
+  sampleStatus: LabSampleStatus;
+  resultValue: string;
+  referenceRange: string;
   unit?: string;
-  flag: 'PENDING' | 'NORMAL' | 'HIGH' | 'LOW' | 'CRITICAL';
+  flag: LabFlag;
   verifiedByName?: string;
+  verifiedAt?: Date | null;
   completedAt?: Date;
-  priceMinor: number;
+  priceMinor?: number;
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 const labOrderSchema = new Schema<ILabOrder>(
   {
-    orderCode: { type: String, required: true, unique: true, uppercase: true, trim: true },
+    labCode: { type: String, required: true, unique: true, trim: true },
+    orderCode: { type: String, unique: true, sparse: true, uppercase: true, trim: true },
     patientId: { type: Schema.Types.ObjectId, ref: 'Patient', required: true },
-    doctorId: { type: Schema.Types.ObjectId, ref: 'Doctor', required: true },
+    orderedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    doctorId: { type: Schema.Types.ObjectId, ref: 'Doctor' },
+    consultationId: { type: Schema.Types.ObjectId, ref: 'Consultation' },
     testName: { type: String, required: true, trim: true },
+    specialty: { type: String, default: 'General', trim: true },
     category: {
       type: String,
-      required: true,
       enum: ['HEMATOLOGY', 'BIOCHEMISTRY', 'RADIOLOGY', 'MICROBIOLOGY', 'CARDIOLOGY'],
+      default: 'HEMATOLOGY',
     },
-    priority: { type: String, enum: ['ROUTINE', 'STAT'], default: 'ROUTINE' },
+    priority: {
+      type: String,
+      enum: ['ROUTINE', 'URGENT', 'STAT'],
+      default: 'ROUTINE',
+    },
+    stage: {
+      type: String,
+      enum: ['ordered', 'collected', 'processing', 'verified'],
+      default: 'ordered',
+    },
     sampleStatus: {
       type: String,
       enum: ['ORDERED', 'COLLECTED', 'PROCESSING', 'COMPLETED'],
       default: 'ORDERED',
     },
-    resultValue: { type: String, trim: true },
-    referenceRange: { type: String, trim: true },
+    resultValue: { type: String, default: '', trim: true },
+    referenceRange: { type: String, default: '', trim: true },
     unit: { type: String, trim: true },
     flag: {
       type: String,
-      enum: ['PENDING', 'NORMAL', 'HIGH', 'LOW', 'CRITICAL'],
-      default: 'PENDING',
+      enum: ['NORMAL', 'ABNORMAL', 'CRITICAL', 'PENDING', 'HIGH', 'LOW'],
+      default: 'NORMAL',
     },
     verifiedByName: { type: String },
+    verifiedAt: { type: Date, default: null },
     completedAt: { type: Date },
-    priceMinor: { type: Number, required: true, min: 0 },
+    priceMinor: { type: Number, min: 0 },
   },
   { timestamps: true }
 );
 
+labOrderSchema.pre('validate', function () {
+  if (!this.labCode && this.orderCode) {
+    this.labCode = this.orderCode;
+  }
+});
+
+labOrderSchema.index({ stage: 1, priority: 1, createdAt: -1 });
 labOrderSchema.index({ sampleStatus: 1, priority: 1, createdAt: -1 });
 labOrderSchema.index({ patientId: 1, createdAt: -1 });
 
