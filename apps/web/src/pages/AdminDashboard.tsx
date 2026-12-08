@@ -7,6 +7,7 @@ import {
   FlaskConical,
   Pill,
   Plus,
+  RefreshCw,
   ShieldAlert,
   Users,
 } from 'lucide-react';
@@ -31,6 +32,7 @@ export function AdminDashboard() {
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
   const [users, setUsers] = useState<StaffUser[]>([]);
   const [roleFilter, setRoleFilter] = useState<string>('ALL');
+  const [auditQuery, setAuditQuery] = useState<string>('');
   const [deptModal, setDeptModal] = useState(false);
   const [deptForm, setDeptForm] = useState({ code: '', name: '', floor: '', headDoctorName: '' });
   const [error, setError] = useState('');
@@ -66,6 +68,15 @@ export function AdminDashboard() {
 
   const k = overview?.kpis;
   const filteredUsers = roleFilter === 'ALL' ? users : users.filter((u) => u.role === roleFilter);
+  const filteredAudit = (overview?.recentAudit ?? []).filter((log) => {
+    const q = auditQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      log.action.toLowerCase().includes(q) ||
+      log.summary.toLowerCase().includes(q) ||
+      log.actorName.toLowerCase().includes(q)
+    );
+  });
 
   return (
     <AppShell
@@ -242,10 +253,29 @@ export function AdminDashboard() {
         </div>
 
         <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-5">
-          <h3 className="text-sm font-semibold text-slate-900 mb-1">Recent Security & Clinical Audit Log</h3>
-          <p className="text-xs text-slate-500 mb-4">Immutable event feed stored in MongoDB Atlas</p>
+          <div className="flex items-start justify-between gap-2 mb-3">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Recent Security & Clinical Audit Log</h3>
+              <p className="text-xs text-slate-500">Immutable event feed stored in MongoDB Atlas</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => load().catch((e) => setError((e as Error).message))}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700"
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> Refresh
+            </button>
+          </div>
+          <input
+            type="search"
+            placeholder="Search audit action, actor, or summary..."
+            value={auditQuery}
+            onChange={(e) => setAuditQuery(e.target.value)}
+            className="w-full px-3 py-1.5 mb-3 rounded-lg border border-slate-200 text-xs"
+          />
+
           <div className="space-y-3">
-            {(overview?.recentAudit ?? []).map((log) => (
+            {filteredAudit.map((log) => (
               <div key={log._id} className="p-3 rounded-xl bg-slate-50 border border-slate-100 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-slate-900">{log.action}</span>
