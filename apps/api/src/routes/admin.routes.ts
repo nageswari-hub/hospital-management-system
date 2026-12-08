@@ -61,8 +61,12 @@ adminRouter.get(
   '/users',
   authenticate,
   requireRoles('ADMIN'),
-  asyncHandler(async (_req, res) => {
-    const users = await User.find({}, { passwordHash: 0 })
+  asyncHandler(async (req, res) => {
+    const filter: Record<string, unknown> = {};
+    if (req.query.role) filter.role = String(req.query.role).toUpperCase();
+    if (req.query.status) filter.status = String(req.query.status).toUpperCase();
+
+    const users = await User.find(filter, { passwordHash: 0 })
       .populate('departmentId', 'name')
       .sort({ role: 1, fullName: 1 })
       .lean();
