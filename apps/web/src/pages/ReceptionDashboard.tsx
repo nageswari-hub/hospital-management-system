@@ -106,6 +106,14 @@ export function ReceptionDashboard() {
     await load(query);
   }
 
+  async function handleCancelAppointment(id: string) {
+    await apiRequest(`/appointments/${id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'CANCELLED' }),
+    });
+    await load(query);
+  }
+
   return (
     <AppShell
       title="Front Desk, Reception & OPD Dashboard"
@@ -203,15 +211,24 @@ export function ReceptionDashboard() {
                     <td className="py-2.5 pr-3">
                       <StatusBadge value={a.status} />
                     </td>
-                    <td className="py-2.5 text-right">
+                    <td className="py-2.5 text-right space-x-1.5">
                       {a.status === 'SCHEDULED' && (
-                        <button
-                          type="button"
-                          onClick={() => handleCheckIn(a._id)}
-                          className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-medium"
-                        >
-                          Check In
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleCheckIn(a._id)}
+                            className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-medium"
+                          >
+                            Check In
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCancelAppointment(a._id)}
+                            className="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 text-[11px] font-medium"
+                          >
+                            Cancel
+                          </button>
+                        </>
                       )}
                     </td>
                   </tr>
