@@ -23,7 +23,10 @@ adminRouter.get(
   '/departments',
   authenticate,
   asyncHandler(async (req, res) => {
-    const departments = await Department.find().sort({ name: 1 }).lean();
+    const filter: Record<string, unknown> = {};
+    if (req.query.active !== undefined) filter.active = req.query.active === 'true';
+
+    const departments = await Department.find(filter).sort({ name: 1 }).lean();
     res.json({ data: departments });
   })
 );
