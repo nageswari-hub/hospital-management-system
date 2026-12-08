@@ -12,6 +12,7 @@ export function ReceptionDashboard() {
   const [patients, setPatients] = useState<PatientRecord[]>([]);
   const [doctors, setDoctors] = useState<DoctorRecord[]>([]);
   const [appointments, setAppointments] = useState<AppointmentRecord[]>([]);
+  const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [query, setQuery] = useState('');
   const [patientModal, setPatientModal] = useState(false);
   const [apptModal, setApptModal] = useState(false);
@@ -151,7 +152,22 @@ export function ReceptionDashboard() {
       {/* Appointments & Patients */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200 p-5">
-          <h3 className="text-sm font-semibold text-slate-900 mb-3">OPD Token Queue</h3>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h3 className="text-sm font-semibold text-slate-900">
+              OPD Token Queue ({statusFilter === 'ALL' ? appointments.length : appointments.filter((a) => a.status === statusFilter).length})
+            </h3>
+            <select
+              aria-label="Filter queue by status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
+            >
+              <option value="ALL">All Statuses</option>
+              {['SCHEDULED', 'CHECKED_IN', 'IN_CONSULTATION', 'COMPLETED', 'CANCELLED'].map((s) => (
+                <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>
+              ))}
+            </select>
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
@@ -164,7 +180,10 @@ export function ReceptionDashboard() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {appointments.map((a) => (
+                {(statusFilter === 'ALL'
+                  ? appointments
+                  : appointments.filter((a) => a.status === statusFilter)
+                ).map((a) => (
                   <tr key={a._id}>
                     <td className="py-2.5 pr-3 font-mono font-semibold">{a.tokenNumber}</td>
                     <td className="py-2.5 pr-3">
