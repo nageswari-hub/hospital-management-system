@@ -1,36 +1,57 @@
 import mongoose, { Schema, type Document } from 'mongoose';
 
+export type WardType =
+  | 'ICU'
+  | 'General'
+  | 'Private'
+  | 'GENERAL'
+  | 'MATERNITY'
+  | 'PEDIATRICS'
+  | 'EMERGENCY'
+  | 'PRIVATE';
+
+export type WardBedStatus =
+  | 'available'
+  | 'occupied'
+  | 'maintenance'
+  | 'AVAILABLE'
+  | 'OCCUPIED'
+  | 'MAINTENANCE'
+  | 'RESERVED';
+
 export interface IWardBed extends Document {
   bedCode: string;
-  wardName: string;
-  wardType: 'ICU' | 'GENERAL' | 'MATERNITY' | 'PEDIATRICS' | 'EMERGENCY' | 'PRIVATE';
-  floor: string;
-  dailyRateMinor: number;
-  status: 'AVAILABLE' | 'OCCUPIED' | 'MAINTENANCE' | 'RESERVED';
+  wardName?: string;
+  wardType: WardType;
+  floor?: string;
+  dailyRateMinor?: number;
+  status: WardBedStatus;
   currentPatientId?: mongoose.Types.ObjectId | null;
   admittedAt?: Date | null;
   assignedNurseName?: string;
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 const wardBedSchema = new Schema<IWardBed>(
   {
-    bedCode: { type: String, required: true, unique: true, uppercase: true, trim: true },
-    wardName: { type: String, required: true, trim: true },
+    bedCode: { type: String, required: true, unique: true, trim: true },
+    wardName: { type: String, trim: true },
     wardType: {
       type: String,
       required: true,
-      enum: ['ICU', 'GENERAL', 'MATERNITY', 'PEDIATRICS', 'EMERGENCY', 'PRIVATE'],
+      enum: ['ICU', 'General', 'Private', 'GENERAL', 'MATERNITY', 'PEDIATRICS', 'EMERGENCY', 'PRIVATE'],
     },
-    floor: { type: String, required: true, trim: true },
-    dailyRateMinor: { type: Number, required: true, min: 0 },
+    floor: { type: String, trim: true },
+    dailyRateMinor: { type: Number, min: 0 },
     status: {
       type: String,
-      enum: ['AVAILABLE', 'OCCUPIED', 'MAINTENANCE', 'RESERVED'],
-      default: 'AVAILABLE',
+      enum: ['available', 'occupied', 'maintenance', 'AVAILABLE', 'OCCUPIED', 'MAINTENANCE', 'RESERVED'],
+      default: 'available',
     },
     currentPatientId: { type: Schema.Types.ObjectId, ref: 'Patient', default: null },
     admittedAt: { type: Date, default: null },
-    assignedNurseName: { type: String },
+    assignedNurseName: { type: String, trim: true },
   },
   { timestamps: true }
 );
