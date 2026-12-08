@@ -13,6 +13,7 @@ export function ReceptionDashboard() {
   const [doctors, setDoctors] = useState<DoctorRecord[]>([]);
   const [appointments, setAppointments] = useState<AppointmentRecord[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [careFilter, setCareFilter] = useState<string>('ALL');
   const [query, setQuery] = useState('');
   const [patientModal, setPatientModal] = useState(false);
   const [apptModal, setApptModal] = useState(false);
@@ -216,9 +217,24 @@ export function ReceptionDashboard() {
         </div>
 
         <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-5">
-          <h3 className="text-sm font-semibold text-slate-900 mb-3">Patient Directory & Doctors</h3>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h3 className="text-sm font-semibold text-slate-900">
+              Patient Directory ({careFilter === 'ALL' ? patients.length : patients.filter((p) => p.careStatus === careFilter).length})
+            </h3>
+            <select
+              aria-label="Filter patients by care status"
+              value={careFilter}
+              onChange={(e) => setCareFilter(e.target.value)}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
+            >
+              <option value="ALL">All Care Types</option>
+              <option value="OPD">OPD</option>
+              <option value="IPD">IPD</option>
+              <option value="DISCHARGED">DISCHARGED</option>
+            </select>
+          </div>
           <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
-            {patients.map((p) => (
+            {(careFilter === 'ALL' ? patients : patients.filter((p) => p.careStatus === careFilter)).map((p) => (
               <div key={p._id} className="p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-2">
                 <div>
                   <div className="text-xs font-semibold text-slate-900">
