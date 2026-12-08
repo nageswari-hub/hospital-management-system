@@ -37,6 +37,10 @@ const createPatientSchema = z.object({
   careStatus: z.enum(['OPD', 'IPD', 'DISCHARGED']).optional(),
 });
 
+const careStatusSchema = z.object({
+  careStatus: z.enum(['OPD', 'IPD', 'DISCHARGED']),
+});
+
 patientRouter.get(
   '/',
   authenticate,
@@ -171,5 +175,32 @@ patientRouter.get(
     res.json({
       data: { patient, appointments, consultations, vitals, labOrders, prescriptions, invoices },
     });
+  })
+);
+
+patientRouter.patch(
+  '/:id/care-status',
+  authenticate,
+  requireRoles('ADMIN', 'DOCTOR', 'NURSE', 'RECEPTIONIST'),
+  validateBody(careStatusSchema),
+  asyncHandler(async (req, res) => {
+    const patient = await Patient.findByIdAndUpdate(
+      req.params.id,
+      { careStatus: req.body.careStatus },
+      { new: true }
+    );
+    if (!patient) throw new ApiError(404, 'PATIENT_NOT_FOUND', 'Patient not found');
+
+    await recordAudit({
+      actorId: req.user?.userId,
+      actorName: req.user?.fullName ?? 'Staff',
+      actorRole: req.user?.role ?? 'RECEPTIONIST',
+      action: 'UPDATE_CARE_STATUS',
+      entityType: 'Patient',
+      entityId: String(patient._id),
+      summary: `Updated ${patient.mrn} careStatus to ${patient.careStatus}`,
+    });
+
+    res.json({ data: patient });
   })
 );
