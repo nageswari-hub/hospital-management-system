@@ -28,9 +28,18 @@ interface StaffUser {
   departmentId?: { name: string };
 }
 
+interface DepartmentItem {
+  _id: string;
+  code: string;
+  name: string;
+  floor: string;
+  active: boolean;
+}
+
 export function AdminDashboard() {
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
   const [users, setUsers] = useState<StaffUser[]>([]);
+  const [departments, setDepartments] = useState<DepartmentItem[]>([]);
   const [roleFilter, setRoleFilter] = useState<string>('ALL');
   const [auditQuery, setAuditQuery] = useState<string>('');
   const [deptModal, setDeptModal] = useState(false);
@@ -38,12 +47,14 @@ export function AdminDashboard() {
   const [error, setError] = useState('');
 
   async function load() {
-    const [ov, usr] = await Promise.all([
+    const [ov, usr, depts] = await Promise.all([
       apiRequest<DashboardOverview>('/dashboard/overview'),
       apiRequest<StaffUser[]>('/admin/users'),
+      apiRequest<DepartmentItem[]>('/admin/departments'),
     ]);
     setOverview(ov);
     setUsers(usr);
+    setDepartments(depts);
   }
 
   useEffect(() => {
@@ -52,6 +63,11 @@ export function AdminDashboard() {
 
   async function handleToggleUser(id: string) {
     await apiRequest(`/admin/users/${id}/toggle`, { method: 'PATCH' });
+    await load();
+  }
+
+  async function handleToggleDept(id: string) {
+    await apiRequest(`/admin/departments/${id}/toggle`, { method: 'PATCH' });
     await load();
   }
 
@@ -184,6 +200,30 @@ export function AdminDashboard() {
             color: ['#0D9488', '#0F2942', '#6366F1', '#F59E0B', '#E11D48'][idx % 5],
           }))}
         />
+      </div>
+
+      {/* Clinical Departments Strip */}
+      <div className="bg-white rounded-xl border border-slate-200 p-4">
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-sm font-semibold text-slate-900">Clinical Departments ({departments.length})</h3>
+          <span className="text-[11px] text-slate-500">Click badge to toggle active status</span>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {departments.map((d) => (
+            <button
+              key={d._id}
+              type="button"
+              onClick={() => handleToggleDept(d._id)}
+              className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
+                d.active
+                  ? 'bg-teal-50 border-teal-200 text-teal-800 hover:bg-teal-100'
+                  : 'bg-slate-100 border-slate-200 text-slate-500 hover:bg-slate-200'
+              }`}
+            >
+              <span className="font-mono font-bold mr-1">{d.code}</span> {d.name} • {d.active ? 'Active' : 'Inactive'}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Staff Directory & Audit Logs */}
