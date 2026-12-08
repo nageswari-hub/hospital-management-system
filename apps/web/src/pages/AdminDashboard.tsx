@@ -30,6 +30,7 @@ interface StaffUser {
 export function AdminDashboard() {
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
   const [users, setUsers] = useState<StaffUser[]>([]);
+  const [roleFilter, setRoleFilter] = useState<string>('ALL');
   const [deptModal, setDeptModal] = useState(false);
   const [deptForm, setDeptForm] = useState({ code: '', name: '', floor: '', headDoctorName: '' });
   const [error, setError] = useState('');
@@ -64,6 +65,7 @@ export function AdminDashboard() {
   }
 
   const k = overview?.kpis;
+  const filteredUsers = roleFilter === 'ALL' ? users : users.filter((u) => u.role === roleFilter);
 
   return (
     <AppShell
@@ -176,18 +178,31 @@ export function AdminDashboard() {
       {/* Staff Directory & Audit Logs */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200 p-5">
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div>
               <h3 className="text-sm font-semibold text-slate-900">Staff & Portal Accounts (RBAC)</h3>
               <p className="text-xs text-slate-500">Manage role access across all 8 hospital modules</p>
             </div>
-            <button
-              type="button"
-              onClick={() => setDeptModal(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold"
-            >
-              <Plus className="w-3.5 h-3.5" /> Add Department
-            </button>
+            <div className="flex items-center gap-2">
+              <select
+                aria-label="Filter accounts by role"
+                value={roleFilter}
+                onChange={(e) => setRoleFilter(e.target.value)}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
+              >
+                <option value="ALL">All Roles ({users.length})</option>
+                {['ADMIN', 'DOCTOR', 'NURSE', 'RECEPTIONIST', 'LAB_TECH', 'PHARMACIST', 'BILLING', 'PATIENT'].map((r) => (
+                  <option key={r} value={r}>{r}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => setDeptModal(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add Department
+              </button>
+            </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -200,7 +215,7 @@ export function AdminDashboard() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {users.map((u) => (
+                {filteredUsers.map((u) => (
                   <tr key={u._id}>
                     <td className="py-2.5 pr-3">
                       <div className="font-semibold text-slate-900">{u.fullName}</div>
