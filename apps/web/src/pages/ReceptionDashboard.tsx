@@ -101,6 +101,11 @@ export function ReceptionDashboard() {
     await load(query);
   }
 
+  async function handleToggleDoctorAvailability(id: string) {
+    await apiRequest(`/admin/doctors/${id}/availability`, { method: 'PATCH' });
+    await load(query);
+  }
+
   return (
     <AppShell
       title="Front Desk, Reception & OPD Dashboard"
@@ -259,7 +264,20 @@ export function ReceptionDashboard() {
                   <div className="font-semibold text-slate-900">{d.fullName}</div>
                   <div className="text-[11px] text-slate-500">{d.departmentId?.name} • {d.shiftLabel}</div>
                 </div>
-                <span className="font-semibold text-teal-700">{formatINR(d.consultationFeeMinor)}</span>
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-teal-700">{formatINR(d.consultationFeeMinor)}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleDoctorAvailability(d._id)}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                      d.available
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-slate-200 text-slate-600 border-slate-300'
+                    }`}
+                  >
+                    {d.available ? 'Available' : 'On Leave'}
+                  </button>
+                </div>
               </div>
             ))}
           </div>
