@@ -190,8 +190,17 @@ export function AppShell({
                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                   : 'bg-sky-50 text-sky-700 border-sky-200'
               }`}
-              title={dbStatus?.host ?? 'MongoDB Connected'}
+              title={
+                dbStatus?.host
+                  ? `${dbStatus.database ?? 'hospital_management'} @ ${dbStatus.host} (${dbStatus.readyState})`
+                  : 'MongoDB Connected'
+              }
             >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  dbStatus?.readyState === 'connected' ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400'
+                }`}
+              />
               <Database className="w-3.5 h-3.5" />
               <span>
                 {dbStatus?.mode === 'atlas'
