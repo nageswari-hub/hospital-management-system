@@ -13,36 +13,67 @@ import { recordAudit } from '../utils/audit.js';
 
 export const clinicalRouter = Router();
 
-const consultationSchema = z.object({
-  appointmentId: z.string().min(10),
-  chiefComplaint: z.string().min(2),
-  clinicalNotes: z.string().min(2),
-  diagnosisCode: z.string().min(2),
-  diagnosisName: z.string().min(2),
-  followUpDate: z.string().optional(),
-  prescriptionItems: z
-    .array(
-      z.object({
-        medicineId: z.string().min(10),
-        dosage: z.string().min(1),
-        frequency: z.string().min(1),
-        durationDays: z.number().int().min(1),
-        quantity: z.number().int().min(1),
-        instructions: z.string().optional(),
-      })
-    )
-    .optional(),
-  labTests: z
-    .array(
-      z.object({
-        testName: z.string().min(2),
-        category: z.enum(['HEMATOLOGY', 'BIOCHEMISTRY', 'RADIOLOGY', 'MICROBIOLOGY', 'CARDIOLOGY']),
-        priority: z.enum(['ROUTINE', 'STAT']).default('ROUTINE'),
-        priceMinor: z.number().int().min(0).default(50000),
-      })
-    )
-    .optional(),
-});
+const consultationSchema = z
+  .object({
+    appointmentId: z.string().min(10).optional(),
+    patientId: z.string().min(10).optional(),
+    doctorId: z.string().min(10).optional(),
+    chiefComplaint: z.string().min(2),
+    clinicalNotes: z.string().optional(),
+    icd10Code: z.string().min(2).optional(),
+    icd10Description: z.string().optional(),
+    diagnosisCode: z.string().min(2).optional(),
+    diagnosisName: z.string().min(2).optional(),
+    status: z.enum(['waiting', 'checked-in', 'completed']).optional(),
+    followUpDate: z.string().optional(),
+    prescriptionItems: z
+      .array(
+        z.object({
+          medicineId: z.string().min(10),
+          dosage: z.string().min(1),
+          frequency: z.string().min(1),
+          durationDays: z.number().int().min(1),
+          quantity: z.number().int().min(1),
+          instructions: z.string().optional(),
+        })
+      )
+      .optional(),
+    labTests: z
+      .array(
+        z.object({
+          testName: z.string().min(2),
+          category: z.enum(['HEMATOLOGY', 'BIOCHEMISTRY', 'RADIOLOGY', 'MICROBIOLOGY', 'CARDIOLOGY']),
+          priority: z.enum(['ROUTINE', 'STAT']).default('ROUTINE'),
+          priceMinor: z.number().int().min(0).default(50000),
+        })
+      )
+      .optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (!data.appointmentId) {
+      if (!data.patientId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['patientId'],
+          message: 'patientId is required when appointmentId is not provided',
+        });
+      }
+      if (!data.doctorId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['doctorId'],
+          message: 'doctorId is required when appointmentId is not provided',
+        });
+      }
+    }
+    if (!data.icd10Code && !data.diagnosisCode) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['icd10Code'],
+        message: 'icd10Code is required',
+      });
+    }
+  });
 
 clinicalRouter.get(
   '/consultations',
@@ -77,6 +108,37 @@ clinicalRouter.post(
   validateBody(consultationSchema),
   asyncHandler(async (req, res) => {
     const body = req.body;
+    const resolvedIcd10Code = body.icd10Code ?? body.diagnosisCode;
+    const resolvedIcd10Description = body.icd10Description ?? body.diagnosisName;
+
+    if (!body.appointmentId) {
+      const consultation = await Consultation.create({
+        patientId: body.patientId,
+        doctorId: body.doctorId,
+        chiefComplaint: body.chiefComplaint,
+        clinicalNotes: body.clinicalNotes,
+        icd10Code: resolvedIcd10Code,
+        icd10Description: resolvedIcd10Description,
+        ...(body.diagnosisCode ? { diagnosisCode: body.diagnosisCode } : {}),
+        ...(body.diagnosisName ? { diagnosisName: body.diagnosisName } : {}),
+        status: body.status ?? 'waiting',
+        followUpDate: body.followUpDate ? new Date(body.followUpDate) : undefined,
+      });
+
+      await recordAudit({
+        actorId: req.user?.userId,
+        actorName: req.user?.fullName ?? 'Doctor',
+        actorRole: req.user?.role ?? 'DOCTOR',
+        action: 'CREATE_CONSULTATION',
+        entityType: 'Consultation',
+        entityId: String(consultation._id),
+        summary: `Recorded consultation for patient ${body.patientId} (${resolvedIcd10Code}${resolvedIcd10Description ? `: ${resolvedIcd10Description}` : ''})`,
+      });
+
+      res.status(201).json({ data: consultation });
+      return;
+    }
+
     const appointment = await Appointment.findById(body.appointmentId);
     if (!appointment) {
       throw new ApiError(404, 'APPOINTMENT_NOT_FOUND', 'Appointment not found');
@@ -97,8 +159,11 @@ clinicalRouter.post(
               doctorId: appointment.doctorId,
               chiefComplaint: body.chiefComplaint,
               clinicalNotes: body.clinicalNotes,
-              diagnosisCode: body.diagnosisCode,
-              diagnosisName: body.diagnosisName,
+              icd10Code: resolvedIcd10Code,
+              icd10Description: resolvedIcd10Description,
+              diagnosisCode: body.diagnosisCode ?? resolvedIcd10Code,
+              diagnosisName: body.diagnosisName ?? resolvedIcd10Description,
+              status: body.status ?? 'completed',
               followUpDate: body.followUpDate ? new Date(body.followUpDate) : undefined,
             },
           ],
@@ -186,7 +251,7 @@ clinicalRouter.post(
         action: 'COMPLETE_CONSULTATION',
         entityType: 'Consultation',
         entityId: String((createdConsultation as { _id: unknown })._id),
-        summary: `Completed consultation for ${appointment.tokenNumber} (${body.diagnosisCode}: ${body.diagnosisName})`,
+        summary: `Completed consultation for ${appointment.tokenNumber} (${resolvedIcd10Code}${resolvedIcd10Description ? `: ${resolvedIcd10Description}` : ''})`,
       });
 
       res.status(201).json({
