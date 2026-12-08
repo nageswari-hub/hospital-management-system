@@ -86,6 +86,31 @@ adminRouter.get(
   })
 );
 
+adminRouter.patch(
+  '/doctors/:id/availability',
+  authenticate,
+  requireRoles('ADMIN', 'RECEPTIONIST'),
+  asyncHandler(async (req, res) => {
+    const doctor = await Doctor.findById(req.params.id);
+    if (!doctor) throw new ApiError(404, 'DOCTOR_NOT_FOUND', 'Doctor not found');
+
+    doctor.available = !doctor.available;
+    await doctor.save();
+
+    await recordAudit({
+      actorId: req.user?.userId,
+      actorName: req.user?.fullName ?? 'Staff',
+      actorRole: req.user?.role ?? 'ADMIN',
+      action: 'TOGGLE_DOCTOR_AVAILABILITY',
+      entityType: 'Doctor',
+      entityId: String(doctor._id),
+      summary: `Set ${doctor.fullName} available=${doctor.available}`,
+    });
+
+    res.json({ data: doctor });
+  })
+);
+
 adminRouter.get(
   '/users',
   authenticate,
