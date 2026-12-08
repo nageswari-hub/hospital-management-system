@@ -67,6 +67,9 @@ appointmentRouter.post(
     ]);
     if (!patient) throw new ApiError(404, 'PATIENT_NOT_FOUND', 'Patient not found');
     if (!doctor) throw new ApiError(404, 'DOCTOR_NOT_FOUND', 'Doctor not found');
+    if (!doctor.available && req.body.visitType !== 'EMERGENCY') {
+      throw new ApiError(422, 'DOCTOR_UNAVAILABLE', `${doctor.fullName} is currently on leave`);
+    }
 
     const count = await Appointment.countDocuments();
     const tokenNumber = `TKN-${String(101 + count).padStart(4, '0')}`;
