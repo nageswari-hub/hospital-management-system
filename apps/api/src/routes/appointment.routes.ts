@@ -34,7 +34,9 @@ appointmentRouter.get(
     } else if (req.user?.role === 'DOCTOR' && req.query.mine === 'true' && req.user.doctorId) {
       filter.doctorId = req.user.doctorId;
     }
-    if (req.query.status) filter.status = req.query.status;
+    if (req.query.status) filter.status = String(req.query.status).toUpperCase();
+    if (req.query.visitType) filter.visitType = String(req.query.visitType).toUpperCase();
+    if (req.query.priority) filter.priority = String(req.query.priority).toUpperCase();
 
     const appointments = await Appointment.find(filter)
       .populate('patientId', 'mrn fullName gender bloodGroup phone careStatus allergies')
