@@ -19,11 +19,13 @@ export const dashboardRouter = Router();
 dashboardRouter.get(
   '/overview',
   authenticate,
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req, res) => {
+    const auditLimit = Math.min(30, Math.max(1, Number(req.query.auditLimit ?? 8) || 8));
     const [
       totalPatients,
       ipdPatients,
       totalDoctors,
+      availableDoctors,
       departmentsCount,
       appointments,
       beds,
@@ -37,6 +39,7 @@ dashboardRouter.get(
       Patient.countDocuments(),
       Patient.countDocuments({ careStatus: 'IPD' }),
       Doctor.countDocuments(),
+      Doctor.countDocuments({ available: true }),
       Department.countDocuments({ active: true }),
       Appointment.find().populate('departmentId', 'name').lean(),
       WardBed.find().lean(),
@@ -45,7 +48,7 @@ dashboardRouter.get(
       Prescription.countDocuments({ status: 'PENDING' }),
       Invoice.find().lean(),
       InsuranceClaim.find().lean(),
-      AuditLog.find().sort({ createdAt: -1 }).limit(8).lean(),
+      AuditLog.find().sort({ createdAt: -1 }).limit(auditLimit).lean(),
     ]);
 
     const occupiedBeds = beds.filter((b) => b.status === 'OCCUPIED').length;
@@ -129,6 +132,7 @@ dashboardRouter.get(
           totalPatients,
           ipdPatients,
           totalDoctors,
+          availableDoctors,
           departmentsCount,
           totalAppointments: appointments.length,
           activeAppointments: appointments.filter(
