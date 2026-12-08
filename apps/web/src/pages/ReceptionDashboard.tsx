@@ -399,7 +399,9 @@ export function ReceptionDashboard() {
               className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
             >
               {doctors.map((d) => (
-                <option key={d._id} value={d._id}>{d.fullName} — {d.specialization}</option>
+                <option key={d._id} value={d._id} disabled={!d.available}>
+                  {d.fullName} — {d.specialization}{!d.available ? ' (On Leave)' : ''}
+                </option>
               ))}
             </select>
           </div>
