@@ -202,6 +202,28 @@ export function AdminDashboard() {
         />
       </div>
 
+      {/* Visit & Appointment Analytics */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <BarChartCard
+          title="OPD & Emergency Visits by Department"
+          subtitle="Total appointments across clinical specialties"
+          barColor="#4F46E5"
+          items={(overview?.charts.departmentVisits ?? []).map((d) => ({
+            label: d.department,
+            value: d.count,
+          }))}
+        />
+        <DonutChartCard
+          title="Appointment Status Breakdown"
+          subtitle="Live distribution across scheduled, checked-in and completed"
+          segments={(overview?.charts.appointmentStatuses ?? []).map((s, idx) => ({
+            label: s.status.replace(/_/g, ' '),
+            value: s.count,
+            color: ['#0D9488', '#6366F1', '#0F2942', '#F59E0B', '#E11D48'][idx % 5],
+          }))}
+        />
+      </div>
+
       {/* Clinical Departments Strip */}
       <div className="bg-white rounded-xl border border-slate-200 p-4">
         <div className="flex items-center justify-between mb-3">
