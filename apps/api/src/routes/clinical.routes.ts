@@ -48,8 +48,19 @@ clinicalRouter.get(
   '/consultations',
   authenticate,
   requireRoles('ADMIN', 'DOCTOR', 'NURSE'),
-  asyncHandler(async (_req, res) => {
-    const consultations = await Consultation.find()
+  asyncHandler(async (req, res) => {
+    const filter: Record<string, unknown> = {};
+    if (typeof req.query.status === 'string' && req.query.status.trim()) {
+      filter.status = req.query.status.trim();
+    }
+    if (typeof req.query.doctorId === 'string' && req.query.doctorId.trim()) {
+      filter.doctorId = req.query.doctorId.trim();
+    }
+    if (typeof req.query.patientId === 'string' && req.query.patientId.trim()) {
+      filter.patientId = req.query.patientId.trim();
+    }
+
+    const consultations = await Consultation.find(filter)
       .populate('patientId', 'mrn fullName bloodGroup')
       .populate('doctorId', 'fullName specialization')
       .sort({ createdAt: -1 })
