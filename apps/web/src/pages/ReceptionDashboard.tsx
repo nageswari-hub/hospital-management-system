@@ -17,6 +17,7 @@ export function ReceptionDashboard() {
   const [query, setQuery] = useState('');
   const [patientModal, setPatientModal] = useState(false);
   const [apptModal, setApptModal] = useState(false);
+  const [error, setError] = useState('');
 
   const [patientForm, setPatientForm] = useState({
     fullName: '',
@@ -55,12 +56,14 @@ export function ReceptionDashboard() {
   }
 
   useEffect(() => {
-    load().catch(console.error);
+    load().catch((err) => setError((err as Error).message));
   }, []);
 
   async function handleCreatePatient(e: FormEvent) {
     e.preventDefault();
-    await apiRequest('/patients', {
+    setError('');
+    try {
+      await apiRequest('/patients', {
       method: 'POST',
       body: JSON.stringify({
         fullName: patientForm.fullName,
@@ -78,11 +81,16 @@ export function ReceptionDashboard() {
     });
     setPatientModal(false);
     await load(query);
+    } catch (err) {
+      setError((err as Error).message);
+    }
   }
 
   async function handleBookAppointment(e: FormEvent) {
     e.preventDefault();
-    await apiRequest('/appointments', {
+    setError('');
+    try {
+      await apiRequest('/appointments', {
       method: 'POST',
       body: JSON.stringify({
         ...apptForm,
@@ -91,6 +99,9 @@ export function ReceptionDashboard() {
     });
     setApptModal(false);
     await load(query);
+    } catch (err) {
+      setError((err as Error).message);
+    }
   }
 
   async function handleCheckIn(id: string) {
@@ -120,6 +131,12 @@ export function ReceptionDashboard() {
       subtitle="Patient MRN registration, OPD token queue, check-in desk & doctor availability"
       dbStatus={overview?.dbStatus}
     >
+      {error && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError('')} className="font-semibold underline">Dismiss</button>
+        </div>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <KpiCard title="Total Registered Patients" value={patients.length} icon={Users} tone="navy" />
         <KpiCard
