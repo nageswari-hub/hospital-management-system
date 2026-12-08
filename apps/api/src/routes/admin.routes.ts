@@ -22,7 +22,7 @@ const departmentSchema = z.object({
 adminRouter.get(
   '/departments',
   authenticate,
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req, res) => {
     const departments = await Department.find().sort({ name: 1 }).lean();
     res.json({ data: departments });
   })
@@ -51,8 +51,12 @@ adminRouter.post(
 adminRouter.get(
   '/doctors',
   authenticate,
-  asyncHandler(async (_req, res) => {
-    const doctors = await Doctor.find().populate('departmentId', 'name code floor').sort({ fullName: 1 }).lean();
+  asyncHandler(async (req, res) => {
+    const filter: Record<string, unknown> = {};
+    if (req.query.departmentId) filter.departmentId = String(req.query.departmentId);
+    if (req.query.available !== undefined) filter.available = req.query.available === 'true';
+
+    const doctors = await Doctor.find(filter).populate('departmentId', 'name code floor').sort({ fullName: 1 }).lean();
     res.json({ data: doctors });
   })
 );
