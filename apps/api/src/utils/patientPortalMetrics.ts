@@ -94,3 +94,17 @@ export function computePatientPortalSummary(data: PortalSummaryInput, now: Date 
     activities: activities.slice(0, 8),
   };
 }
+
+export function isSlotAvailable(
+  existingAppointments: Array<{ doctorId: string; scheduledAt: string | Date; slotLabel: string; status: string }>,
+  doctorId: string,
+  dateIso: string,
+  slotLabel: string
+): boolean {
+  const targetDay = new Date(dateIso).toISOString().slice(0, 10);
+  return !existingAppointments.some((a) => {
+    if (a.status === 'CANCELLED') return false;
+    const apptDay = new Date(a.scheduledAt).toISOString().slice(0, 10);
+    return String(a.doctorId) === String(doctorId) && apptDay === targetDay && a.slotLabel === slotLabel;
+  });
+}

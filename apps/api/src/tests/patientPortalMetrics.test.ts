@@ -39,3 +39,16 @@ test('computePatientPortalSummary computes KPIs and chronological activities', (
   assert.equal(res.activities.length, 6);
   assert.equal(res.activities[0].type, 'APPOINTMENT');
 });
+
+import { isSlotAvailable } from '../utils/patientPortalMetrics.js';
+
+test('isSlotAvailable prevents double booking and ignores cancelled appointments', () => {
+  const existing = [
+    { doctorId: 'doc-1', scheduledAt: '2026-12-10T10:00:00.000Z', slotLabel: '10:00 AM', status: 'SCHEDULED' },
+    { doctorId: 'doc-1', scheduledAt: '2026-12-10T11:00:00.000Z', slotLabel: '11:00 AM', status: 'CANCELLED' },
+  ];
+
+  assert.equal(isSlotAvailable(existing, 'doc-1', '2026-12-10T00:00:00.000Z', '10:00 AM'), false);
+  assert.equal(isSlotAvailable(existing, 'doc-1', '2026-12-10T00:00:00.000Z', '11:00 AM'), true);
+  assert.equal(isSlotAvailable(existing, 'doc-2', '2026-12-10T00:00:00.000Z', '10:00 AM'), true);
+});
