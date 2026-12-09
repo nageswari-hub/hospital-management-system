@@ -72,6 +72,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   function logout() {
+    if (localStorage.getItem('hms_token')) {
+      void apiRequest('/auth/logout', { method: 'POST' }).catch(() => {});
+    }
     localStorage.removeItem('hms_token');
     localStorage.removeItem('hms_user');
     setUser(null);
