@@ -1,27 +1,43 @@
 import { Router } from 'express';
+import { AuditLog } from '../models/AuditLog.js';
+import { BillingNotification } from '../models/BillingNotification.js';
+import { BillingSettings } from '../models/BillingSettings.js';
+import { InsuranceClaim } from '../models/InsuranceClaim.js';
+import { InsuranceProvider } from '../models/InsuranceProvider.js';
+import { Invoice } from '../models/Invoice.js';
+import { authenticate, requireRoles } from '../middleware/auth.js';
+import { ApiError, asyncHandler } from '../middleware/errorHandler.js';
+import { validateBody } from '../middleware/validate.js';
 import {
+  calculateInvoiceTotals,
+  canTransitionClaimStatus,
   computeBillingOverview,
   computeClaimsDashboardMetrics,
   computeFinancialAnalytics,
   filterAndPaginateTransactions,
   generateFinancialReportCsv,
   validateClaimDocument,
-  canTransitionClaimStatus,
+  validatePaymentAmount,
+  validateRefundAmount,
 } from '../utils/billingMetrics.js';
+import {
+  filterAndPaginateNotifications,
+} from '../utils/billingNotifications.js';
+import { recordAudit } from '../utils/audit.js';
 import { generateReceiptPdfBuffer } from '../utils/invoicePdf.js';
 import { z } from 'zod';
-import { Invoice } from '../models/Invoice.js';
-import { InsuranceClaim } from '../models/InsuranceClaim.js';
-import { InsuranceProvider } from '../models/InsuranceProvider.js';
-import { authenticate, requireRoles } from '../middleware/auth.js';
-import { validateBody } from '../middleware/validate.js';
-import { ApiError, asyncHandler } from '../middleware/errorHandler.js';
-import { recordAudit } from '../utils/audit.js';
 
 export const billingRouter = Router();
 
 const invoiceItemSchema = z.object({
-  category: z.enum(['CONSULTATION', 'BED', 'LAB', 'PHARMACY', 'PROCEDURE', 'EMERGENCY']),
+  category: z.enum([
+    'CONSULTATION',
+    'BED',
+    'LAB',
+    'PHARMACY',
+    'PROCEDURE',
+    'EMERGENCY',
+  ]),
   description: z.string().trim().min(2),
   qty: z.number().int().min(1),
   unitPriceMinor: z.number().int().min(0),
@@ -98,16 +114,16 @@ const uploadDocSchema = z.object({
   sizeBytes: z.number().int().min(1),
 });
 
-const overviewQuerySchema = z.object({
-  txSearch: z.string().max(100).optional(),
-  txMethod: z.enum(['ALL', 'CASH', 'CARD', 'UPI', 'INSURANCE', 'ONLINE_GATEWAY']).optional(),
-  txStatus: z.enum(['ALL', 'COMPLETED', 'REFUNDED']).optional(),
-  txPage: z.coerce.number().int().min(1).default(1),
-  txLimit: z.coerce.number().int().min(1).max(50).default(8),
-});
-
 const paySchema = z.object({
-  method: z.enum(['CASH', 'CARD', 'DEBIT_CARD', 'CREDIT_CARD', 'UPI', 'INSURANCE', 'ONLINE_GATEWAY']),
+  method: z.enum([
+    'CASH',
+    'CARD',
+    'DEBIT_CARD',
+    'CREDIT_CARD',
+    'UPI',
+    'INSURANCE',
+    'ONLINE_GATEWAY',
+  ]),
   amountMinor: z.number().int().min(1),
   referenceId: z.string().trim().min(2).optional(),
   notes: z.string().trim().max(300).optional(),
@@ -117,6 +133,44 @@ const refundSchema = z.object({
   amountMinor: z.number().int().min(1),
   reason: z.string().trim().min(3, 'Refund reason is required').max(300),
 });
+
+const overviewQuerySchema = z.object({
+  txSearch: z.string().max(100).optional(),
+  txMethod: z
+    .enum(['ALL', 'CASH', 'CARD', 'UPI', 'INSURANCE', 'ONLINE_GATEWAY'])
+    .optional(),
+  txStatus: z.enum(['ALL', 'COMPLETED', 'REFUNDED']).optional(),
+  txPage: z.coerce.number().int().min(1).default(1),
+  txLimit: z.coerce.number().int().min(1).max(50).default(8),
+});
+
+const updateSettingsSchema = z.object({
+  hospitalName: z.string().trim().min(2),
+  hospitalAddress: z.string().trim().min(3),
+  contactEmail: z.string().email(),
+  contactPhone: z.string().trim().min(7),
+  taxEnabled: z.boolean(),
+  defaultTaxPct: z.number().min(0).max(30),
+  invoicePrefix: z.string().trim().min(2).max(10),
+  nextSequenceNumber: z.number().int().min(1),
+  defaultDueDays: z.number().int().min(1).max(90),
+  currency: z.enum(['INR', 'USD', 'EUR']).default('INR'),
+  enabledPaymentMethods: z.array(z.string()).min(1),
+});
+
+const analyticsQuerySchema = z.object({
+  dateFrom: z.string().optional(),
+  dateTo: z.string().optional(),
+  format: z.enum(['pdf', 'csv', 'excel']).optional(),
+});
+
+const notificationPrefs = {
+  inApp: true,
+  email: false,
+  sms: false,
+  categories: ['INVOICE', 'PAYMENT', 'REFUND', 'CLAIM', 'REMINDER'],
+  dueReminderDays: 7,
+};
 
 billingRouter.get(
   '/providers',
@@ -154,9 +208,11 @@ billingRouter.patch(
   authenticate,
   requireRoles('ADMIN', 'BILLING'),
   asyncHandler(async (req, res) => {
-    const provider = await InsuranceProvider.findByIdAndUpdate(req.params.id, req.body, {
-      new: true,
-    });
+    const provider = await InsuranceProvider.findByIdAndUpdate(
+      req.params.id,
+      req.body,
+      { new: true }
+    );
 
     if (!provider) {
       throw new ApiError(404, 'PROVIDER_NOT_FOUND', 'Insurance provider not found');
@@ -183,7 +239,9 @@ billingRouter.get(
         .populate('patientId', 'fullName mrn')
         .sort({ createdAt: -1 })
         .lean(),
-      InsuranceClaim.find().select('status claimedMinor approvedMinor').lean(),
+      InsuranceClaim.find()
+        .select('status claimedMinor approvedMinor')
+        .lean(),
     ]);
 
     const normalizedInvoices = invoices.map((inv) => {
@@ -201,7 +259,8 @@ billingRouter.get(
         paidMinor: inv.paidMinor,
         status: inv.status,
         dueDate: inv.dueDate,
-        createdAt: (inv as unknown as { createdAt?: Date }).createdAt ?? inv.dueDate,
+        createdAt:
+          (inv as unknown as { createdAt?: Date }).createdAt ?? inv.dueDate,
         payments: inv.payments ?? [],
       };
     });
@@ -247,11 +306,194 @@ billingRouter.get(
   })
 );
 
-const analyticsQuerySchema = z.object({
-  dateFrom: z.string().optional(),
-  dateTo: z.string().optional(),
-  format: z.enum(['pdf', 'csv', 'excel']).optional(),
-});
+billingRouter.get(
+  '/settings',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING'),
+  asyncHandler(async (_req, res) => {
+    let settings: Record<string, unknown> | null =
+      await BillingSettings.findOne({ key: 'DEFAULT' }).lean();
+
+    if (!settings) {
+      settings = (await BillingSettings.create({ key: 'DEFAULT' }))
+        .toObject() as unknown as Record<string, unknown>;
+    }
+
+    res.json({
+      data: {
+        ...settings,
+        gatewayConfigured: Boolean(process.env.PAYMENT_GATEWAY_KEY),
+      },
+    });
+  })
+);
+
+billingRouter.put(
+  '/settings',
+  authenticate,
+  requireRoles('ADMIN'),
+  validateBody(updateSettingsSchema),
+  asyncHandler(async (req, res) => {
+    const actor = req.user?.fullName ?? 'Admin';
+    const settings = await BillingSettings.findOneAndUpdate(
+      { key: 'DEFAULT' },
+      { ...req.body, updatedByName: actor },
+      { new: true, upsert: true }
+    );
+
+    await recordAudit({
+      actorId: req.user?.userId,
+      actorName: actor,
+      actorRole: req.user?.role ?? 'ADMIN',
+      action: 'UPDATE_BILLING_SETTINGS',
+      entityType: 'BillingSettings',
+      entityId: String(settings._id),
+      summary: `Updated billing settings (prefix: ${settings.invoicePrefix}, tax: ${
+        settings.taxEnabled ? `${settings.defaultTaxPct}%` : 'disabled'
+      })`,
+    });
+
+    res.json({ data: settings });
+  })
+);
+
+billingRouter.get(
+  '/audit-logs',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING'),
+  asyncHandler(async (_req, res) => {
+    const logs = await AuditLog.find({
+      entityType: {
+        $in: ['Invoice', 'InsuranceClaim', 'InsuranceProvider', 'BillingSettings'],
+      },
+    })
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .lean();
+
+    res.json({ data: logs });
+  })
+);
+
+billingRouter.get(
+  '/notifications',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING', 'RECEPTIONIST'),
+  asyncHandler(async (req, res) => {
+    const all = await BillingNotification.find({ archived: false })
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const result = filterAndPaginateNotifications(all, {
+      search: req.query.q ? String(req.query.q) : undefined,
+      category: req.query.category ? String(req.query.category) : 'ALL',
+      read: req.query.read ? String(req.query.read) : 'ALL',
+      page: Number(req.query.page ?? 1) || 1,
+      limit: Number(req.query.limit ?? 10) || 10,
+    });
+
+    res.json({ data: result });
+  })
+);
+
+billingRouter.patch(
+  '/notifications/:id/read',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING', 'RECEPTIONIST'),
+  asyncHandler(async (req, res) => {
+    const read = typeof req.body?.read === 'boolean' ? req.body.read : true;
+    const notification = await BillingNotification.findByIdAndUpdate(
+      req.params.id,
+      { read },
+      { new: true }
+    );
+
+    if (!notification) {
+      throw new ApiError(404, 'NOTIFICATION_NOT_FOUND', 'Notification not found');
+    }
+
+    res.json({ data: notification });
+  })
+);
+
+billingRouter.post(
+  '/notifications/mark-all-read',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING', 'RECEPTIONIST'),
+  asyncHandler(async (_req, res) => {
+    await BillingNotification.updateMany(
+      { archived: false, read: false },
+      { read: true }
+    );
+
+    res.json({ data: { updated: true } });
+  })
+);
+
+billingRouter.delete(
+  '/notifications/:id',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING', 'RECEPTIONIST'),
+  asyncHandler(async (req, res) => {
+    const notification = await BillingNotification.findByIdAndUpdate(
+      req.params.id,
+      { archived: true },
+      { new: true }
+    );
+
+    if (!notification) {
+      throw new ApiError(404, 'NOTIFICATION_NOT_FOUND', 'Notification not found');
+    }
+
+    res.json({ data: { archived: true } });
+  })
+);
+
+billingRouter.get(
+  '/notifications/preferences',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING', 'RECEPTIONIST'),
+  asyncHandler(async (_req, res) => {
+    res.json({
+      data: {
+        ...notificationPrefs,
+        providersConfigured: {
+          email: Boolean(process.env.SMTP_HOST),
+          sms: Boolean(process.env.SMS_API_KEY),
+        },
+      },
+    });
+  })
+);
+
+billingRouter.put(
+  '/notifications/preferences',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING'),
+  asyncHandler(async (req, res) => {
+    if (typeof req.body?.inApp === 'boolean') {
+      notificationPrefs.inApp = req.body.inApp;
+    }
+
+    if (typeof req.body?.email === 'boolean') {
+      notificationPrefs.email = req.body.email;
+    }
+
+    if (typeof req.body?.sms === 'boolean') {
+      notificationPrefs.sms = req.body.sms;
+    }
+
+    if (Array.isArray(req.body?.categories)) {
+      notificationPrefs.categories = req.body.categories;
+    }
+
+    if (typeof req.body?.dueReminderDays === 'number') {
+      notificationPrefs.dueReminderDays = req.body.dueReminderDays;
+    }
+
+    res.json({ data: notificationPrefs });
+  })
+);
 
 billingRouter.get(
   '/analytics',
@@ -263,17 +505,33 @@ billingRouter.get(
       throw new ApiError(400, 'INVALID_QUERY', 'Invalid analytics query parameters');
     }
 
-    const dateFrom = parsed.data.dateFrom ? new Date(parsed.data.dateFrom) : undefined;
-    const dateTo = parsed.data.dateTo ? new Date(parsed.data.dateTo) : undefined;
+    const dateFrom = parsed.data.dateFrom
+      ? new Date(parsed.data.dateFrom)
+      : undefined;
+    const dateTo = parsed.data.dateTo
+      ? new Date(parsed.data.dateTo)
+      : undefined;
+
+    if (dateFrom && Number.isNaN(dateFrom.getTime())) {
+      throw new ApiError(400, 'INVALID_QUERY', 'Invalid dateFrom value');
+    }
+    if (dateTo && Number.isNaN(dateTo.getTime())) {
+      throw new ApiError(400, 'INVALID_QUERY', 'Invalid dateTo value');
+    }
     if (dateTo) dateTo.setHours(23, 59, 59, 999);
 
     const [invoices, claims] = await Promise.all([
       Invoice.find().populate('patientId', 'fullName mrn').lean(),
-      InsuranceClaim.find().select('status claimedMinor approvedMinor settledMinor createdAt').lean(),
+      InsuranceClaim.find()
+        .select('status claimedMinor approvedMinor settledMinor createdAt')
+        .lean(),
     ]);
 
     const normalized = invoices.map((inv) => {
-      const patient = inv.patientId as unknown as { fullName?: string } | null;
+      const patient = inv.patientId as unknown as {
+        fullName?: string;
+      } | null;
+
       return {
         _id: String(inv._id),
         invoiceNumber: inv.invoiceNumber,
@@ -283,13 +541,18 @@ billingRouter.get(
         paidMinor: inv.paidMinor,
         status: inv.status,
         dueDate: inv.dueDate,
-        createdAt: (inv as unknown as { createdAt?: Date }).createdAt ?? inv.dueDate,
+        createdAt:
+          (inv as unknown as { createdAt?: Date }).createdAt ?? inv.dueDate,
         payments: inv.payments ?? [],
         items: inv.items ?? [],
       };
     });
 
-    const analytics = computeFinancialAnalytics(normalized, claims, { dateFrom, dateTo });
+    const analytics = computeFinancialAnalytics(normalized, claims, {
+      dateFrom,
+      dateTo,
+    });
+
     res.json({ data: analytics });
   })
 );
@@ -305,17 +568,33 @@ billingRouter.get(
     }
 
     const format = parsed.data.format ?? 'csv';
-    const dateFrom = parsed.data.dateFrom ? new Date(parsed.data.dateFrom) : undefined;
-    const dateTo = parsed.data.dateTo ? new Date(parsed.data.dateTo) : undefined;
+    const dateFrom = parsed.data.dateFrom
+      ? new Date(parsed.data.dateFrom)
+      : undefined;
+    const dateTo = parsed.data.dateTo
+      ? new Date(parsed.data.dateTo)
+      : undefined;
+
+    if (dateFrom && Number.isNaN(dateFrom.getTime())) {
+      throw new ApiError(400, 'INVALID_QUERY', 'Invalid dateFrom value');
+    }
+    if (dateTo && Number.isNaN(dateTo.getTime())) {
+      throw new ApiError(400, 'INVALID_QUERY', 'Invalid dateTo value');
+    }
     if (dateTo) dateTo.setHours(23, 59, 59, 999);
 
     const [invoices, claims] = await Promise.all([
       Invoice.find().populate('patientId', 'fullName mrn').lean(),
-      InsuranceClaim.find().select('status claimedMinor approvedMinor settledMinor createdAt').lean(),
+      InsuranceClaim.find()
+        .select('status claimedMinor approvedMinor settledMinor createdAt')
+        .lean(),
     ]);
 
     const normalized = invoices.map((inv) => {
-      const patient = inv.patientId as unknown as { fullName?: string } | null;
+      const patient = inv.patientId as unknown as {
+        fullName?: string;
+      } | null;
+
       return {
         _id: String(inv._id),
         invoiceNumber: inv.invoiceNumber,
@@ -325,19 +604,28 @@ billingRouter.get(
         paidMinor: inv.paidMinor,
         status: inv.status,
         dueDate: inv.dueDate,
-        createdAt: (inv as unknown as { createdAt?: Date }).createdAt ?? inv.dueDate,
+        createdAt:
+          (inv as unknown as { createdAt?: Date }).createdAt ?? inv.dueDate,
         payments: inv.payments ?? [],
         items: inv.items ?? [],
       };
     });
 
-    const analytics = computeFinancialAnalytics(normalized, claims, { dateFrom, dateTo });
-    const rangeLabel = `${parsed.data.dateFrom || 'All Time'} to ${parsed.data.dateTo || 'Present'}`;
+    const analytics = computeFinancialAnalytics(normalized, claims, {
+      dateFrom,
+      dateTo,
+    });
+    const rangeLabel = `${parsed.data.dateFrom || 'All Time'} to ${
+      parsed.data.dateTo || 'Present'
+    }`;
     const csv = generateFinancialReportCsv(analytics, rangeLabel);
 
     if (format === 'excel') {
       res.setHeader('Content-Type', 'application/vnd.ms-excel; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename="medcore-financial-report.xls"');
+      res.setHeader(
+        'Content-Disposition',
+        'attachment; filename="medcore-financial-report.xls"'
+      );
       res.send(`\uFEFF${csv}`);
       return;
     }
@@ -348,21 +636,32 @@ billingRouter.get(
         referenceId: rangeLabel,
         invoiceNumber: `Invoices: ${analytics.kpis.outstandingInvoicesCount} open`,
         patientName: 'MedCore HMS Financial Report',
-        patientMrn: `Total Rev: INR ${(analytics.kpis.totalRevenueMinor / 100).toFixed(2)}`,
+        patientMrn: `Total Rev: INR ${(
+          analytics.kpis.totalRevenueMinor / 100
+        ).toFixed(2)}`,
         method: 'ALL_METHODS',
         amountMinor: analytics.kpis.totalRevenueMinor,
         paidAt: new Date().toISOString(),
         recordedByName: req.user?.fullName ?? 'Billing',
-        notes: `Outstanding: INR ${(analytics.kpis.totalOutstandingMinor / 100).toFixed(2)}`,
+        notes: `Outstanding: INR ${(
+          analytics.kpis.totalOutstandingMinor / 100
+        ).toFixed(2)}`,
       });
+
       res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', 'attachment; filename="medcore-financial-report.pdf"');
+      res.setHeader(
+        'Content-Disposition',
+        'attachment; filename="medcore-financial-report.pdf"'
+      );
       res.send(pdf);
       return;
     }
 
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', 'attachment; filename="medcore-financial-report.csv"');
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="medcore-financial-report.csv"'
+    );
     res.send(csv);
   })
 );
@@ -376,7 +675,6 @@ billingRouter.get(
     if (req.user?.role === 'PATIENT' && req.user.patientId) {
       filter.patientId = req.user.patientId;
     }
-
     if (req.query.status) {
       filter.status = req.query.status;
     }
@@ -396,24 +694,17 @@ billingRouter.post(
   requireRoles('ADMIN', 'BILLING', 'RECEPTIONIST'),
   validateBody(createInvoiceSchema),
   asyncHandler(async (req, res) => {
-    const items = req.body.items.map(
-      (item: {
-        category: string;
-        description: string;
-        qty: number;
-        unitPriceMinor: number;
-      }) => ({
-        ...item,
-        totalMinor: item.qty * item.unitPriceMinor,
-      })
-    );
+    const discountValue =
+      req.body.discountMinor !== undefined
+        ? req.body.discountMinor
+        : req.body.discountValue;
 
-    const subtotalMinor = items.reduce(
-      (sum: number, item: { totalMinor: number }) => sum + item.totalMinor,
-      0
+    const totals = calculateInvoiceTotals(
+      req.body.items,
+      req.body.discountType,
+      discountValue,
+      req.body.taxPct
     );
-    const taxMinor = Math.round((subtotalMinor * req.body.taxPct) / 100);
-    const totalMinor = Math.max(0, subtotalMinor + taxMinor - (req.body.discountMinor ?? 0));
 
     const count = await Invoice.countDocuments();
     const invoiceNumber = `INV-${String(5001 + count).padStart(5, '0')}`;
@@ -421,18 +712,23 @@ billingRouter.post(
       ? new Date(req.body.dueDate)
       : new Date(Date.now() + 7 * 86400_000);
 
+    if (Number.isNaN(dueDate.getTime())) {
+      throw new ApiError(400, 'INVALID_DUE_DATE', 'Invalid invoice due date');
+    }
+
     const invoice = await Invoice.create({
       invoiceNumber,
       patientId: req.body.patientId,
       departmentName: req.body.departmentName,
-      items,
-      subtotalMinor,
-      taxMinor,
-      discountMinor: req.body.discountMinor ?? 0,
-      totalMinor,
+      items: totals.items,
+      subtotalMinor: totals.subtotalMinor,
+      taxMinor: totals.taxMinor,
+      discountMinor: totals.discountMinor,
+      totalMinor: totals.totalMinor,
       paidMinor: 0,
       status: 'UNPAID',
       dueDate,
+      notes: req.body.notes,
     });
 
     await recordAudit({
@@ -442,7 +738,9 @@ billingRouter.post(
       action: 'CREATE_INVOICE',
       entityType: 'Invoice',
       entityId: String(invoice._id),
-      summary: `Generated ${invoiceNumber} for INR ${(totalMinor / 100).toFixed(2)}`,
+      summary: `Generated ${invoiceNumber} for INR ${(
+        totals.totalMinor / 100
+      ).toFixed(2)}`,
     });
 
     res.status(201).json({ data: invoice });
@@ -460,27 +758,53 @@ billingRouter.post(
       throw new ApiError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
     }
 
-    if (req.user?.role === 'PATIENT' && String(invoice.patientId) !== req.user.patientId) {
+    if (
+      req.user?.role === 'PATIENT' &&
+      String(invoice.patientId) !== req.user.patientId
+    ) {
       throw new ApiError(403, 'FORBIDDEN', 'Cannot pay another patient invoice');
     }
 
     const remaining = Math.max(0, invoice.totalMinor - invoice.paidMinor);
-    if (remaining === 0) {
-      throw new ApiError(409, 'ALREADY_PAID', 'Invoice is already settled');
+    const amountCheck = validatePaymentAmount(remaining, req.body.amountMinor);
+
+    if (!amountCheck.valid) {
+      throw new ApiError(
+        remaining === 0 ? 409 : 400,
+        remaining === 0 ? 'ALREADY_PAID' : 'INVALID_PAYMENT_AMOUNT',
+        amountCheck.reason ?? 'Invalid payment'
+      );
     }
 
-    const appliedMinor = Math.min(remaining, req.body.amountMinor);
-    const referenceId = req.body.referenceId || `TXN-${Date.now().toString(36).toUpperCase()}`;
+    const referenceId =
+      req.body.referenceId || `TXN-${Date.now().toString(36).toUpperCase()}`;
+
+    if (invoice.payments.some((payment) => payment.referenceId === referenceId)) {
+      throw new ApiError(
+        409,
+        'DUPLICATE_TRANSACTION',
+        `Transaction reference ${referenceId} already exists on this invoice`
+      );
+    }
+
+    const receiptNumber = `RCP-${Date.now().toString(36).toUpperCase()}`;
+    const appliedMinor = req.body.amountMinor;
 
     invoice.payments.push({
       method: req.body.method,
       amountMinor: appliedMinor,
       referenceId,
+      receiptNumber,
+      status: 'SUCCESS',
       paidAt: new Date(),
       recordedByName: req.user?.fullName ?? 'Billing Desk',
+      notes: req.body.notes,
     });
+
     invoice.paidMinor += appliedMinor;
-    invoice.status = invoice.paidMinor >= invoice.totalMinor ? 'PAID' : 'PARTIAL';
+    invoice.status =
+      invoice.paidMinor >= invoice.totalMinor ? 'PAID' : 'PARTIAL';
+
     await invoice.save();
 
     await recordAudit({
@@ -490,7 +814,171 @@ billingRouter.post(
       action: 'RECORD_PAYMENT',
       entityType: 'Invoice',
       entityId: String(invoice._id),
-      summary: `Payment ${referenceId} of INR ${(appliedMinor / 100).toFixed(2)} on ${invoice.invoiceNumber}`,
+      summary: `Payment ${referenceId} (${receiptNumber}) of INR ${(
+        appliedMinor / 100
+      ).toFixed(2)} on ${invoice.invoiceNumber}`,
+    });
+
+    res.json({ data: invoice });
+  })
+);
+
+billingRouter.get(
+  '/invoices/:id/payments/:referenceId/receipt/pdf',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const invoice = await Invoice.findById(req.params.id)
+      .populate('patientId', 'mrn fullName')
+      .lean();
+
+    if (!invoice) {
+      throw new ApiError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
+    }
+
+    const patient = invoice.patientId as unknown as {
+      _id?: unknown;
+      fullName?: string;
+      mrn?: string;
+    } | null;
+
+    if (
+      req.user?.role === 'PATIENT' &&
+      String(patient?._id) !== req.user.patientId
+    ) {
+      throw new ApiError(
+        403,
+        'FORBIDDEN',
+        'Cannot download another patient receipt'
+      );
+    }
+
+    const payment = invoice.payments.find(
+      (entry) => entry.referenceId === req.params.referenceId
+    );
+
+    if (!payment) {
+      throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Payment transaction not found');
+    }
+
+    const pdf = generateReceiptPdfBuffer({
+      receiptNumber: payment.receiptNumber || `RCP-${payment.referenceId}`,
+      referenceId: payment.referenceId,
+      invoiceNumber: invoice.invoiceNumber,
+      patientName: patient?.fullName ?? 'Unknown Patient',
+      patientMrn: patient?.mrn ?? 'N/A',
+      method: payment.method,
+      amountMinor: payment.amountMinor,
+      paidAt: new Date(payment.paidAt).toISOString(),
+      recordedByName: payment.recordedByName,
+      notes: payment.notes,
+    });
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${payment.referenceId}-receipt.pdf"`
+    );
+    res.send(pdf);
+  })
+);
+
+billingRouter.post(
+  '/invoices/:id/payments/:referenceId/refund',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING'),
+  validateBody(refundSchema),
+  asyncHandler(async (req, res) => {
+    const invoice = await Invoice.findById(req.params.id);
+    if (!invoice) {
+      throw new ApiError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
+    }
+
+    const payment = invoice.payments.find(
+      (entry) => entry.referenceId === req.params.referenceId
+    );
+    if (!payment) {
+      throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Payment transaction not found');
+    }
+
+    const check = validateRefundAmount(
+      payment.amountMinor,
+      payment.refundedMinor ?? 0,
+      req.body.amountMinor
+    );
+
+    if (!check.valid) {
+      throw new ApiError(
+        400,
+        'INVALID_REFUND_AMOUNT',
+        check.reason ?? 'Invalid refund amount'
+      );
+    }
+
+    const nextRefunded = (payment.refundedMinor ?? 0) + req.body.amountMinor;
+    payment.refundedMinor = nextRefunded;
+    payment.refundReason = req.body.reason;
+    payment.refundedAt = new Date();
+    payment.refundedByName = req.user?.fullName ?? 'Billing';
+
+    if (nextRefunded >= payment.amountMinor) {
+      payment.status = 'REFUNDED';
+    }
+
+    invoice.paidMinor = Math.max(0, invoice.paidMinor - req.body.amountMinor);
+    invoice.status =
+      invoice.paidMinor === 0
+        ? 'REFUNDED'
+        : invoice.paidMinor >= invoice.totalMinor
+          ? 'PAID'
+          : 'PARTIAL';
+
+    await invoice.save();
+
+    await recordAudit({
+      actorId: req.user?.userId,
+      actorName: req.user?.fullName ?? 'Billing',
+      actorRole: req.user?.role ?? 'BILLING',
+      action: 'REFUND_PAYMENT',
+      entityType: 'Invoice',
+      entityId: String(invoice._id),
+      summary: `Refunded INR ${(req.body.amountMinor / 100).toFixed(2)} for ${
+        payment.referenceId
+      } on ${invoice.invoiceNumber}: ${req.body.reason}`,
+    });
+
+    res.json({ data: invoice });
+  })
+);
+
+billingRouter.post(
+  '/invoices/:id/payments/:referenceId/verify',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING', 'RECEPTIONIST'),
+  asyncHandler(async (req, res) => {
+    const invoice = await Invoice.findById(req.params.id);
+    if (!invoice) {
+      throw new ApiError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
+    }
+
+    const payment = invoice.payments.find(
+      (entry) => entry.referenceId === req.params.referenceId
+    );
+    if (!payment) {
+      throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Payment transaction not found');
+    }
+
+    payment.verifiedAt = new Date();
+    payment.verifiedByName = req.user?.fullName ?? 'Billing';
+    await invoice.save();
+
+    await recordAudit({
+      actorId: req.user?.userId,
+      actorName: req.user?.fullName ?? 'Billing',
+      actorRole: req.user?.role ?? 'BILLING',
+      action: 'VERIFY_PAYMENT',
+      entityType: 'Invoice',
+      entityId: String(invoice._id),
+      summary: `Verified transaction ${payment.referenceId} on ${invoice.invoiceNumber}`,
     });
 
     res.json({ data: invoice });
@@ -625,13 +1113,15 @@ billingRouter.patch(
 
     if (req.body.approvedMinor !== undefined) {
       claim.approvedMinor = Math.min(claim.claimedMinor, req.body.approvedMinor);
-      claim.rejectedMinor = Math.max(0, claim.claimedMinor - claim.approvedMinor);
+      claim.rejectedMinor = Math.max(
+        0,
+        claim.claimedMinor - claim.approvedMinor
+      );
     }
 
     if (req.body.rejectionReason !== undefined) {
       claim.rejectionReason = req.body.rejectionReason;
     }
-
     if (req.body.remarks !== undefined) {
       claim.remarks = req.body.remarks;
     }
@@ -727,9 +1217,16 @@ billingRouter.post(
       throw new ApiError(404, 'CLAIM_NOT_FOUND', 'Insurance claim not found');
     }
 
-    const check = validateClaimDocument(req.body.mimeType, req.body.sizeBytes);
+    const check = validateClaimDocument(
+      req.body.mimeType,
+      req.body.sizeBytes
+    );
     if (!check.valid) {
-      throw new ApiError(400, 'INVALID_DOCUMENT', check.reason ?? 'Invalid document');
+      throw new ApiError(
+        400,
+        'INVALID_DOCUMENT',
+        check.reason ?? 'Invalid document'
+      );
     }
 
     const actor = req.user?.fullName ?? 'Billing';

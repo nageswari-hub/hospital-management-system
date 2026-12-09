@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
@@ -105,16 +105,28 @@ export function AppShell({
   const { user, demoLogin, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [switching, setSwitching] = useState(false);
-  const [billingExpanded, setBillingExpanded] = useState(true);
-  const [patientExpanded, setPatientExpanded] = useState(true);
 
   const isBillingRoute = location.pathname.startsWith('/dashboard/billing');
   const isPatientRoute = location.pathname.startsWith('/dashboard/patient');
-  const visibleNav = NAV_ITEMS.filter((item) => (user ? item.roles.includes(user.role) : false));
-  const visibleBillingSubmenu = BILLING_SUBMENU.filter((item) => (user ? item.roles.includes(user.role) : false));
-  const visiblePatientSubmenu = PATIENT_SUBMENU.filter((item) => (user ? item.roles.includes(user.role) : false));
+
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const [billingExpanded, setBillingExpanded] = useState(isBillingRoute);
+  const [patientExpanded, setPatientExpanded] = useState(true);
+
+  useEffect(() => {
+    if (isBillingRoute) setBillingExpanded(true);
+  }, [isBillingRoute]);
+
+  const visibleNav = NAV_ITEMS.filter((item) =>
+    user ? item.roles.includes(user.role) : false
+  );
+  const visibleBillingSubmenu = BILLING_SUBMENU.filter((item) =>
+    user ? item.roles.includes(user.role) : false
+  );
+  const visiblePatientSubmenu = PATIENT_SUBMENU.filter((item) =>
+    user ? item.roles.includes(user.role) : false
+  );
 
   async function handleRoleSwitch(role: UserRole) {
     setSwitching(true);
@@ -165,8 +177,10 @@ export function AppShell({
           <div className="px-3 pb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
             Dashboards & Modules
           </div>
+
           {visibleNav.map((item) => {
             const Icon = item.icon;
+
             if (item.to === '/dashboard/billing') {
               return (
                 <div key={item.to} className="space-y-1">
@@ -184,8 +198,13 @@ export function AppShell({
                       <Icon className="w-4 h-4 shrink-0" />
                       <span className="truncate">{item.label}</span>
                     </span>
-                    {billingExpanded ? <ChevronDown className="w-4 h-4 shrink-0" /> : <ChevronRight className="w-4 h-4 shrink-0" />}
+                    {billingExpanded ? (
+                      <ChevronDown className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <ChevronRight className="w-4 h-4 shrink-0" />
+                    )}
                   </button>
+
                   {billingExpanded && (
                     <div className="pl-4 pr-1 py-1 space-y-0.5 border-l border-white/15 ml-4">
                       {visibleBillingSubmenu.map((sub) => {
@@ -199,7 +218,9 @@ export function AppShell({
                             onClick={() => setSidebarOpen(false)}
                             className={({ isActive }) =>
                               `flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors ${
-                                isActive ? 'bg-teal-600 text-white shadow-xs' : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                                isActive
+                                  ? 'bg-teal-600 text-white shadow-xs'
+                                  : 'text-slate-300 hover:bg-white/10 hover:text-white'
                               }`
                             }
                           >
@@ -213,6 +234,7 @@ export function AppShell({
                 </div>
               );
             }
+
             if (item.to === '/dashboard/patient') {
               return (
                 <div key={item.to} className="space-y-1">
@@ -230,8 +252,13 @@ export function AppShell({
                       <Icon className="w-4 h-4 shrink-0" />
                       <span className="truncate">{item.label}</span>
                     </span>
-                    {patientExpanded ? <ChevronDown className="w-4 h-4 shrink-0" /> : <ChevronRight className="w-4 h-4 shrink-0" />}
+                    {patientExpanded ? (
+                      <ChevronDown className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <ChevronRight className="w-4 h-4 shrink-0" />
+                    )}
                   </button>
+
                   {patientExpanded && (
                     <div className="pl-4 pr-1 py-1 space-y-0.5 border-l border-white/15 ml-4">
                       {visiblePatientSubmenu.map((sub) => {
@@ -245,7 +272,9 @@ export function AppShell({
                             onClick={() => setSidebarOpen(false)}
                             className={({ isActive }) =>
                               `flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors ${
-                                isActive ? 'bg-teal-600 text-white shadow-xs' : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                                isActive
+                                  ? 'bg-teal-600 text-white shadow-xs'
+                                  : 'text-slate-300 hover:bg-white/10 hover:text-white'
                               }`
                             }
                           >
@@ -259,6 +288,7 @@ export function AppShell({
                 </div>
               );
             }
+
             return (
               <NavLink
                 key={item.to}
@@ -286,19 +316,19 @@ export function AppShell({
             Quick Dashboard Switcher
           </div>
           <div className="grid grid-cols-2 gap-1.5">
-            {ALL_ROLES.map((r) => (
+            {ALL_ROLES.map((roleItem) => (
               <button
-                key={r.role}
+                key={roleItem.role}
                 type="button"
                 disabled={switching}
-                onClick={() => handleRoleSwitch(r.role)}
+                onClick={() => handleRoleSwitch(roleItem.role)}
                 className={`px-2 py-1.5 rounded-lg text-[11px] font-medium text-left transition-colors ${
-                  user?.role === r.role
+                  user?.role === roleItem.role
                     ? 'bg-teal-500 text-white'
                     : 'bg-white/10 text-slate-200 hover:bg-white/20'
                 }`}
               >
-                {r.label}
+                {roleItem.label}
               </button>
             ))}
           </div>
@@ -318,7 +348,9 @@ export function AppShell({
             </button>
             <div className="min-w-0">
               <h1 className="text-lg font-bold text-slate-900 truncate">{title}</h1>
-              {subtitle && <p className="text-xs text-slate-500 truncate">{subtitle}</p>}
+              {subtitle && (
+                <p className="text-xs text-slate-500 truncate">{subtitle}</p>
+              )}
             </div>
           </div>
 
@@ -337,7 +369,9 @@ export function AppShell({
             >
               <span
                 className={`w-2 h-2 rounded-full ${
-                  dbStatus?.readyState === 'connected' ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400'
+                  dbStatus?.readyState === 'connected'
+                    ? 'bg-emerald-500 animate-pulse'
+                    : 'bg-amber-400'
                 }`}
               />
               <Database className="w-3.5 h-3.5" />
@@ -345,16 +379,20 @@ export function AppShell({
                 {dbStatus?.mode === 'atlas'
                   ? 'MongoDB Atlas Cloud'
                   : dbStatus?.mode === 'local'
-                  ? 'MongoDB Local'
-                  : 'MongoDB ReplicaSet (Sandbox)'}
+                    ? 'MongoDB Local'
+                    : 'MongoDB ReplicaSet (Sandbox)'}
               </span>
             </div>
 
             {user && (
               <div className="flex items-center gap-2.5 pl-2 border-l border-slate-200">
                 <div className="text-right hidden md:block">
-                  <div className="text-xs font-semibold text-slate-900">{user.fullName}</div>
-                  <div className="text-[11px] text-teal-700 font-medium">{user.role}</div>
+                  <div className="text-xs font-semibold text-slate-900">
+                    {user.fullName}
+                  </div>
+                  <div className="text-[11px] text-teal-700 font-medium">
+                    {user.role}
+                  </div>
                 </div>
                 <button
                   type="button"
