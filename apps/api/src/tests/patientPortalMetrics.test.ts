@@ -52,3 +52,21 @@ test('isSlotAvailable prevents double booking and ignores cancelled appointments
   assert.equal(isSlotAvailable(existing, 'doc-1', '2026-12-10T00:00:00.000Z', '11:00 AM'), true);
   assert.equal(isSlotAvailable(existing, 'doc-2', '2026-12-10T00:00:00.000Z', '10:00 AM'), true);
 });
+
+import { generatePrescriptionPdfBuffer } from '../utils/invoicePdf.js';
+
+test('generatePrescriptionPdfBuffer produces a valid PDF 1.4 prescription', () => {
+  const buf = generatePrescriptionPdfBuffer({
+    rxNumber: 'RX-5001',
+    patientName: 'Arjun Reddy',
+    patientMrn: 'MRN-1001',
+    doctorName: 'Meera Nair',
+    status: 'PENDING',
+    issuedDate: '2026-12-09T10:00:00.000Z',
+    items: [{ medicineName: 'Atorvastatin 10mg', dosage: '1 tab', frequency: 'Once daily', durationDays: 30, quantity: 30 }],
+  });
+  const text = buf.toString('utf8');
+  assert.equal(text.startsWith('%PDF-1.4'), true);
+  assert.equal(text.includes('RX-5001'), true);
+  assert.equal(text.includes('%%EOF'), true);
+});
