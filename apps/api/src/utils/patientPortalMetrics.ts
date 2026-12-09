@@ -108,3 +108,30 @@ export function isSlotAvailable(
     return String(a.doctorId) === String(doctorId) && apptDay === targetDay && a.slotLabel === slotLabel;
   });
 }
+
+export function computeLabReportSummary(
+  labOrders: Array<{ sampleStatus: string; flag?: string }>
+) {
+  let ordered = 0;
+  let collected = 0;
+  let processing = 0;
+  let completed = 0;
+  let criticalCount = 0;
+
+  for (const l of labOrders) {
+    if (l.sampleStatus === 'ORDERED') ordered += 1;
+    else if (l.sampleStatus === 'COLLECTED') collected += 1;
+    else if (l.sampleStatus === 'PROCESSING') processing += 1;
+    else if (l.sampleStatus === 'COMPLETED') completed += 1;
+    if (l.flag === 'CRITICAL') criticalCount += 1;
+  }
+
+  return {
+    totalTests: labOrders.length,
+    ordered,
+    collected,
+    processing,
+    completed,
+    criticalCount,
+  };
+}
