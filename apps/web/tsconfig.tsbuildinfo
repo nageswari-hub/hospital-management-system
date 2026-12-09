@@ -14,6 +14,7 @@
     "./src/components/patientappointmentspanel.tsx",
     "./src/components/patientbillingpanel.tsx",
     "./src/components/patientprescriptionspanel.tsx",
+    "./src/components/patientprofilepanel.tsx",
     "./src/components/paymentmanagementpanel.tsx",
     "./src/components/statusbadge.tsx",
     "./src/context/authcontext.tsx",
