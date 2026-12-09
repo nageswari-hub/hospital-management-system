@@ -18,9 +18,17 @@ export interface BillingInvoiceInput {
 }
 
 export interface BillingClaimInput {
-  status: 'SUBMITTED' | 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED' | 'SETTLED';
+  status:
+    | 'DRAFT'
+    | 'SUBMITTED'
+    | 'UNDER_REVIEW'
+    | 'APPROVED'
+    | 'PARTIALLY_APPROVED'
+    | 'REJECTED'
+    | 'SETTLED';
   claimedMinor: number;
   approvedMinor: number;
+  settledMinor?: number;
 }
 
 export interface TransactionRow {
@@ -50,6 +58,19 @@ export interface PaymentStatusItem {
   count: number;
   amountMinor: number;
   color: string;
+}
+
+export interface InvoiceLineItemInput {
+  category:
+    | 'CONSULTATION'
+    | 'BED'
+    | 'LAB'
+    | 'PHARMACY'
+    | 'PROCEDURE'
+    | 'EMERGENCY';
+  description: string;
+  qty: number;
+  unitPriceMinor: number;
 }
 
 function toDate(value: Date | string): Date {
@@ -376,7 +397,7 @@ export function isInvoiceOverdue(
   return balance > 0 && toDate(dueDate) < startOfDayUTC(now);
 }
 
-const VALID_TRANSITIONS: Record<string, string[]> = {
+const VALID_INVOICE_TRANSITIONS: Record<string, string[]> = {
   DRAFT: ['UNPAID', 'CANCELLED'],
   UNPAID: ['PARTIAL', 'PAID', 'CANCELLED'],
   PARTIAL: ['PAID'],
@@ -386,20 +407,7 @@ const VALID_TRANSITIONS: Record<string, string[]> = {
 };
 
 export function canTransitionInvoiceStatus(from: string, to: string): boolean {
-  return (VALID_TRANSITIONS[from] ?? []).includes(to);
-}
-
-export interface InvoiceLineItemInput {
-  category:
-    | 'CONSULTATION'
-    | 'BED'
-    | 'LAB'
-    | 'PHARMACY'
-    | 'PROCEDURE'
-    | 'EMERGENCY';
-  description: string;
-  qty: number;
-  unitPriceMinor: number;
+  return (VALID_INVOICE_TRANSITIONS[from] ?? []).includes(to);
 }
 
 export function calculateInvoiceTotals(
@@ -491,4 +499,98 @@ export function validateRefundAmount(
   }
 
   return { valid: true };
+}
+
+const VALID_CLAIM_TRANSITIONS: Record<string, string[]> = {
+  DRAFT: ['SUBMITTED'],
+  SUBMITTED: ['UNDER_REVIEW', 'APPROVED', 'PARTIALLY_APPROVED', 'REJECTED'],
+  UNDER_REVIEW: ['APPROVED', 'PARTIALLY_APPROVED', 'REJECTED'],
+  APPROVED: ['SETTLED'],
+  PARTIALLY_APPROVED: ['SETTLED'],
+  REJECTED: [],
+  SETTLED: [],
+};
+
+export function canTransitionClaimStatus(from: string, to: string): boolean {
+  return (VALID_CLAIM_TRANSITIONS[from] ?? []).includes(to);
+}
+
+const ALLOWED_CLAIM_MIME_TYPES = new Set([
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+]);
+const MAX_CLAIM_DOC_BYTES = 5 * 1024 * 1024;
+
+export function validateClaimDocument(
+  mimeType: string,
+  sizeBytes: number
+): { valid: boolean; reason?: string } {
+  if (!ALLOWED_CLAIM_MIME_TYPES.has(mimeType)) {
+    return {
+      valid: false,
+      reason: 'Unsupported file type. Allowed: PDF, PNG, JPEG, WEBP',
+    };
+  }
+
+  if (
+    !Number.isFinite(sizeBytes) ||
+    sizeBytes <= 0 ||
+    sizeBytes > MAX_CLAIM_DOC_BYTES
+  ) {
+    return {
+      valid: false,
+      reason: 'File size must be between 1 byte and 5 MB',
+    };
+  }
+
+  return { valid: true };
+}
+
+export function computeClaimsDashboardMetrics(
+  claims: BillingClaimInput[]
+) {
+  let draftClaims = 0;
+  let submittedClaims = 0;
+  let underReviewClaims = 0;
+  let approvedClaims = 0;
+  let rejectedClaims = 0;
+  let pendingSettlementMinor = 0;
+  let totalSettledMinor = 0;
+
+  for (const claim of claims) {
+    if (claim.status === 'DRAFT') {
+      draftClaims += 1;
+    } else if (claim.status === 'SUBMITTED') {
+      submittedClaims += 1;
+    } else if (claim.status === 'UNDER_REVIEW') {
+      underReviewClaims += 1;
+    } else if (
+      claim.status === 'APPROVED' ||
+      claim.status === 'PARTIALLY_APPROVED'
+    ) {
+      approvedClaims += 1;
+      pendingSettlementMinor += Math.max(
+        0,
+        claim.approvedMinor - (claim.settledMinor ?? 0)
+      );
+    } else if (claim.status === 'REJECTED') {
+      rejectedClaims += 1;
+    } else if (claim.status === 'SETTLED') {
+      approvedClaims += 1;
+      totalSettledMinor += claim.settledMinor ?? claim.approvedMinor;
+    }
+  }
+
+  return {
+    totalClaims: claims.length,
+    draftClaims,
+    submittedClaims,
+    underReviewClaims,
+    approvedClaims,
+    rejectedClaims,
+    pendingSettlementMinor,
+    totalSettledMinor,
+  };
 }
