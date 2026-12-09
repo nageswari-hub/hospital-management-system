@@ -131,3 +131,39 @@ test('filterAndPaginateTransactions filters by search, method, and status', () =
   assert.equal(refundedOnly.total, 1);
   assert.equal(refundedOnly.items[0].transactionId, 'TXN-1004');
 });
+
+import { validatePaymentAmount, validateRefundAmount } from '../utils/billingMetrics.js';
+import { generateReceiptPdfBuffer } from '../utils/invoicePdf.js';
+
+test('validatePaymentAmount enforces positive amount and balance cap', () => {
+  assert.equal(validatePaymentAmount(100000, 50000).valid, true);
+  assert.equal(validatePaymentAmount(100000, 100000).valid, true);
+  assert.equal(validatePaymentAmount(100000, 0).valid, false);
+  assert.equal(validatePaymentAmount(100000, 150000).valid, false);
+  assert.equal(validatePaymentAmount(0, 1000).valid, false);
+});
+
+test('validateRefundAmount enforces refundable balance cap', () => {
+  assert.equal(validateRefundAmount(100000, 0, 50000).valid, true);
+  assert.equal(validateRefundAmount(100000, 50000, 50000).valid, true);
+  assert.equal(validateRefundAmount(100000, 50000, 60000).valid, false);
+  assert.equal(validateRefundAmount(100000, 0, 0).valid, false);
+});
+
+test('generateReceiptPdfBuffer produces a valid PDF 1.4 receipt', () => {
+  const buf = generateReceiptPdfBuffer({
+    receiptNumber: 'RCP-1001',
+    referenceId: 'TXN-1001',
+    invoiceNumber: 'INV-05001',
+    patientName: 'Aarav Sharma',
+    patientMrn: 'MRN-1001',
+    method: 'UPI',
+    amountMinor: 50000,
+    paidAt: '2026-12-09T10:00:00.000Z',
+    recordedByName: 'Billing Desk',
+  });
+  const text = buf.toString('utf8');
+  assert.equal(text.startsWith('%PDF-1.4'), true);
+  assert.equal(text.includes('RCP-1001'), true);
+  assert.equal(text.includes('%%EOF'), true);
+});
