@@ -5,6 +5,7 @@
     "./src/components/appshell.tsx",
     "./src/components/billingnotificationspanel.tsx",
     "./src/components/charts.tsx",
+    "./src/components/financialanalyticspanel.tsx",
     "./src/components/insuranceclaimspanel.tsx",
     "./src/components/invoicemanagementpanel.tsx",
     "./src/components/kpicard.tsx",
