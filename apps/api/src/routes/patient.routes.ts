@@ -41,6 +41,57 @@ const careStatusSchema = z.object({
   careStatus: z.enum(['OPD', 'IPD', 'DISCHARGED']),
 });
 
+const myProfileSchema = z.object({
+  fullName: z.string().trim().min(2).optional(),
+  phone: z.string().trim().min(7).optional(),
+  email: z.string().email().optional().or(z.literal('')),
+  address: z.string().trim().min(3).optional(),
+  emergencyContact: z
+    .object({
+      name: z.string().trim().min(2),
+      relation: z.string().trim().min(2),
+      phone: z.string().trim().min(7),
+    })
+    .optional(),
+  insurance: z
+    .object({
+      provider: z.string().trim().min(2),
+      policyNumber: z.string().trim().min(2),
+    })
+    .optional(),
+});
+
+patientRouter.patch(
+  '/my-profile',
+  authenticate,
+  requireRoles('PATIENT'),
+  validateBody(myProfileSchema),
+  asyncHandler(async (req, res) => {
+    if (!req.user?.patientId) {
+      throw new ApiError(403, 'FORBIDDEN', 'Patient identity not linked');
+    }
+
+    const patient = await Patient.findByIdAndUpdate(
+      req.user.patientId,
+      { $set: req.body },
+      { new: true }
+    ).lean();
+    if (!patient) throw new ApiError(404, 'PATIENT_NOT_FOUND', 'Patient not found');
+
+    await recordAudit({
+      actorId: req.user.userId,
+      actorName: req.user.fullName ?? 'Patient',
+      actorRole: 'PATIENT',
+      action: 'UPDATE_PATIENT_PROFILE',
+      entityType: 'Patient',
+      entityId: String(patient._id),
+      summary: `Patient ${patient.mrn} updated profile details`,
+    });
+
+    res.json({ data: patient });
+  })
+);
+
 patientRouter.get(
   '/',
   authenticate,
@@ -202,5 +253,61 @@ patientRouter.patch(
     });
 
     res.json({ data: patient });
+  })
+);
+
+import { buildMedicalTimeline } from '../utils/patientPortalMetrics.js';
+
+patientRouter.get(
+  '/my-records',
+  authenticate,
+  requireRoles('PATIENT'),
+  asyncHandler(async (req, res) => {
+    if (!req.user?.patientId) {
+      throw new ApiError(403, 'FORBIDDEN', 'Patient identity not linked');
+    }
+
+    const [patient, consultations, labOrders, prescriptions] = await Promise.all([
+      Patient.findById(req.user.patientId).lean(),
+      Consultation.find({ patientId: req.user.patientId })
+        .populate('doctorId', 'fullName specialization')
+        .sort({ createdAt: -1 })
+        .lean(),
+      LabOrder.find({ patientId: req.user.patientId }).sort({ createdAt: -1 }).lean(),
+      Prescription.find({ patientId: req.user.patientId }).sort({ createdAt: -1 }).lean(),
+    ]);
+
+    if (!patient) throw new ApiError(404, 'PATIENT_NOT_FOUND', 'Patient not found');
+
+    const timeline = buildMedicalTimeline(
+      consultations.map((c) => ({
+        _id: String(c._id),
+        diagnosis: (c as unknown as { diagnosis?: string }).diagnosis,
+        notes: (c as unknown as { notes?: string }).notes,
+        createdAt: (c as unknown as { createdAt?: Date }).createdAt ?? new Date(),
+      })),
+      labOrders.map((l) => ({
+        _id: String(l._id),
+        testName: l.testName,
+        sampleStatus: l.sampleStatus,
+        createdAt: (l as unknown as { createdAt?: Date }).createdAt ?? new Date(),
+      })),
+      prescriptions.map((p) => ({
+        _id: String(p._id),
+        rxNumber: p.rxNumber,
+        status: p.status,
+        createdAt: (p as unknown as { createdAt?: Date }).createdAt ?? new Date(),
+      }))
+    );
+
+    res.json({
+      data: {
+        patient,
+        consultations,
+        labOrders,
+        prescriptions,
+        timeline,
+      },
+    });
   })
 );
