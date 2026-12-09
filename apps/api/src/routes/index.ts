@@ -18,6 +18,8 @@ apiRouter.get('/health', (_req, res) => {
     data: {
       service: 'MedCore HMS API',
       version: '1.0.0',
+      environment: process.env.NODE_ENV ?? 'development',
+      uptimeSeconds: Math.round(process.uptime()),
       timestamp: new Date().toISOString(),
       database: getDbStatus(),
     },
