@@ -39,7 +39,22 @@ interface PortalData {
   invoices: InvoiceRecord[];
 }
 
-export function PatientDashboard() {
+export type PatientSection =
+  | 'overview'
+  | 'profile'
+  | 'appointments'
+  | 'queue'
+  | 'records'
+  | 'labs'
+  | 'prescriptions'
+  | 'billing'
+  | 'health'
+  | 'telemedicine'
+  | 'notifications'
+  | 'support'
+  | 'privacy';
+
+export function PatientDashboard({ section = 'overview' }: { section?: PatientSection }) {
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
   const [portal, setPortal] = useState<PortalData | null>(null);
   const [doctors, setDoctors] = useState<DoctorRecord[]>([]);
@@ -218,6 +233,17 @@ export function PatientDashboard() {
       }
       dbStatus={overview?.dbStatus}
     >
+      {section !== 'overview' ? (
+        <div className="bg-white rounded-xl border border-slate-200 p-8 text-center space-y-2 shadow-xs">
+          <h3 className="text-base font-semibold text-slate-900 capitalize">
+            {section.replace('-', ' ')} Module
+          </h3>
+          <p className="text-xs text-slate-500">
+            This Patient Portal module is routed and ready for implementation in its dedicated feature branch.
+          </p>
+        </div>
+      ) : (
+        <>
       {error && (
         <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs">
           {error} (Note: Switch to the Patient role from the sidebar to view Arjun Reddy&apos;s patient portal.)
@@ -453,6 +479,9 @@ export function PatientDashboard() {
           </div>
         )}
       </div>
+
+        </>
+      )}
 
       {/* Book Appointment Modal */}
       <Modal open={bookModal} title="Book New OPD Appointment" onClose={() => setBookModal(false)}>

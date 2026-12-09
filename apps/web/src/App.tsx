@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { AuthProvider, ROLE_HOME, useAuth } from './context/AuthContext';
+import type { UserRole } from './lib/types';
 import { LoginPage } from './pages/LoginPage';
 import { AdminDashboard } from './pages/AdminDashboard';
 import { DoctorDashboard } from './pages/DoctorDashboard';
@@ -12,7 +13,7 @@ import { BillingDashboard } from './pages/BillingDashboard';
 import { PatientDashboard } from './pages/PatientDashboard';
 import { PhasesArchitecturePage } from './pages/PhasesArchitecturePage';
 
-function ProtectedRoute({ children }: { children: ReactNode }) {
+function ProtectedRoute({ children, roles }: { children: ReactNode; roles?: UserRole[] }) {
   const { user, loading } = useAuth();
   if (loading) {
     return (
@@ -22,6 +23,9 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
     );
   }
   if (!user) return <Navigate to="/login" replace />;
+  if (roles && !roles.includes(user.role)) {
+    return <Navigate to={ROLE_HOME[user.role]} replace />;
+  }
   return <>{children}</>;
 }
 
@@ -46,7 +50,19 @@ export function App() {
           <Route path="/dashboard/lab" element={<ProtectedRoute><LabDashboard /></ProtectedRoute>} />
           <Route path="/dashboard/pharmacy" element={<ProtectedRoute><PharmacyDashboard /></ProtectedRoute>} />
           <Route path="/dashboard/billing" element={<ProtectedRoute><BillingDashboard /></ProtectedRoute>} />
-          <Route path="/dashboard/patient" element={<ProtectedRoute><PatientDashboard /></ProtectedRoute>} />
+          <Route path="/dashboard/patient" element={<ProtectedRoute roles={['ADMIN', 'PATIENT']}><PatientDashboard section="overview" /></ProtectedRoute>} />
+          <Route path="/dashboard/patient/profile" element={<ProtectedRoute roles={['ADMIN', 'PATIENT']}><PatientDashboard section="profile" /></ProtectedRoute>} />
+          <Route path="/dashboard/patient/appointments" element={<ProtectedRoute roles={['ADMIN', 'PATIENT']}><PatientDashboard section="appointments" /></ProtectedRoute>} />
+          <Route path="/dashboard/patient/queue" element={<ProtectedRoute roles={['ADMIN', 'PATIENT']}><PatientDashboard section="queue" /></ProtectedRoute>} />
+          <Route path="/dashboard/patient/records" element={<ProtectedRoute roles={['ADMIN', 'PATIENT']}><PatientDashboard section="records" /></ProtectedRoute>} />
+          <Route path="/dashboard/patient/labs" element={<ProtectedRoute roles={['ADMIN', 'PATIENT']}><PatientDashboard section="labs" /></ProtectedRoute>} />
+          <Route path="/dashboard/patient/prescriptions" element={<ProtectedRoute roles={['ADMIN', 'PATIENT']}><PatientDashboard section="prescriptions" /></ProtectedRoute>} />
+          <Route path="/dashboard/patient/billing" element={<ProtectedRoute roles={['ADMIN', 'PATIENT']}><PatientDashboard section="billing" /></ProtectedRoute>} />
+          <Route path="/dashboard/patient/health" element={<ProtectedRoute roles={['ADMIN', 'PATIENT']}><PatientDashboard section="health" /></ProtectedRoute>} />
+          <Route path="/dashboard/patient/telemedicine" element={<ProtectedRoute roles={['ADMIN', 'PATIENT']}><PatientDashboard section="telemedicine" /></ProtectedRoute>} />
+          <Route path="/dashboard/patient/notifications" element={<ProtectedRoute roles={['ADMIN', 'PATIENT']}><PatientDashboard section="notifications" /></ProtectedRoute>} />
+          <Route path="/dashboard/patient/support" element={<ProtectedRoute roles={['ADMIN', 'PATIENT']}><PatientDashboard section="support" /></ProtectedRoute>} />
+          <Route path="/dashboard/patient/privacy" element={<ProtectedRoute roles={['ADMIN', 'PATIENT']}><PatientDashboard section="privacy" /></ProtectedRoute>} />
           <Route path="/architecture" element={<ProtectedRoute><PhasesArchitecturePage /></ProtectedRoute>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
