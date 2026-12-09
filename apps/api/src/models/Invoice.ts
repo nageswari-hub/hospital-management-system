@@ -9,11 +9,20 @@ export interface IInvoiceItem {
 }
 
 export interface IPaymentEntry {
-  method: 'CASH' | 'CARD' | 'UPI' | 'INSURANCE' | 'ONLINE_GATEWAY';
+  method: 'CASH' | 'CARD' | 'DEBIT_CARD' | 'CREDIT_CARD' | 'UPI' | 'INSURANCE' | 'ONLINE_GATEWAY';
   amountMinor: number;
   referenceId: string;
+  receiptNumber?: string;
+  status?: 'PENDING' | 'SUCCESS' | 'FAILED' | 'REFUNDED';
   paidAt: Date;
   recordedByName: string;
+  notes?: string;
+  refundedMinor?: number;
+  refundReason?: string;
+  refundedAt?: Date;
+  refundedByName?: string;
+  verifiedAt?: Date;
+  verifiedByName?: string;
 }
 
 export interface IInvoice extends Document {
@@ -59,13 +68,26 @@ const invoiceSchema = new Schema<IInvoice>(
       {
         method: {
           type: String,
-          enum: ['CASH', 'CARD', 'UPI', 'INSURANCE', 'ONLINE_GATEWAY'],
+          enum: ['CASH', 'CARD', 'DEBIT_CARD', 'CREDIT_CARD', 'UPI', 'INSURANCE', 'ONLINE_GATEWAY'],
           required: true,
         },
         amountMinor: { type: Number, required: true, min: 1 },
         referenceId: { type: String, required: true },
+        receiptNumber: { type: String },
+        status: {
+          type: String,
+          enum: ['PENDING', 'SUCCESS', 'FAILED', 'REFUNDED'],
+          default: 'SUCCESS',
+        },
         paidAt: { type: Date, default: Date.now },
         recordedByName: { type: String, required: true },
+        notes: { type: String },
+        refundedMinor: { type: Number, default: 0 },
+        refundReason: { type: String },
+        refundedAt: { type: Date },
+        refundedByName: { type: String },
+        verifiedAt: { type: Date },
+        verifiedByName: { type: String },
       },
     ],
     dueDate: { type: Date, required: true },
