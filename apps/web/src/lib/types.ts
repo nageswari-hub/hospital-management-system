@@ -202,7 +202,7 @@ export interface InvoiceRecord {
   discountMinor: number;
   totalMinor: number;
   paidMinor: number;
-  status: 'UNPAID' | 'PARTIAL' | 'PAID' | 'REFUNDED';
+  status: 'UNPAID' | 'PARTIAL' | 'PAID' | 'REFUNDED' | 'CANCELLED';
   payments: Array<{
     method: string;
     amountMinor: number;
@@ -211,6 +211,11 @@ export interface InvoiceRecord {
     recordedByName: string;
   }>;
   dueDate: string;
+  notes?: string;
+  cancelledReason?: string;
+  cancelledByName?: string;
+  cancelledAt?: string;
+  updatedByName?: string;
   createdAt: string;
 }
 

@@ -5,6 +5,7 @@ import { KpiCard } from '../components/KpiCard';
 import { BarChartCard } from '../components/Charts';
 import { StatusBadge } from '../components/StatusBadge';
 import { Modal } from '../components/Modal';
+import { PatientBillingPanel } from '../components/PatientBillingPanel';
 import { apiRequest, formatDate, formatINR } from '../lib/api';
 import type { DashboardOverview, InsuranceClaimRecord, InvoiceRecord, PatientRecord } from '../lib/types';
 
@@ -13,6 +14,7 @@ export function BillingDashboard() {
   const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
   const [claims, setClaims] = useState<InsuranceClaimRecord[]>([]);
   const [patients, setPatients] = useState<PatientRecord[]>([]);
+  const [activeTab, setActiveTab] = useState<'overview' | 'patient-billing'>('overview');
   const [payInvoice, setPayInvoice] = useState<InvoiceRecord | null>(null);
   const [payForm, setPayForm] = useState({ method: 'UPI', amountRupees: 0 });
   const [newInvModal, setNewInvModal] = useState(false);
@@ -99,6 +101,42 @@ export function BillingDashboard() {
       subtitle="Minor-unit ledger integrity, multi-mode payments (UPI/Card/Cash) & TPA insurance claims"
       dbStatus={overview?.dbStatus}
     >
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab('overview')}
+          className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors ${
+            activeTab === 'overview'
+              ? 'bg-purple-600 text-white shadow-xs'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          Dashboard Overview
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('patient-billing')}
+          className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors ${
+            activeTab === 'patient-billing'
+              ? 'bg-purple-600 text-white shadow-xs'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          Patient Billing Management
+        </button>
+      </div>
+
+      {activeTab === 'patient-billing' ? (
+        <PatientBillingPanel
+          onInvoiceMutated={load}
+          onCollectPayment={(inv) => {
+            const dueMinor = Math.max(0, inv.totalMinor - inv.paidMinor);
+            setPayInvoice(inv);
+            setPayForm({ method: 'UPI', amountRupees: Math.round(dueMinor / 100) });
+          }}
+        />
+      ) : (
+        <>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard title="Total Collected" value={formatINR(collected)} icon={IndianRupee} tone="teal" />
         <KpiCard title="Outstanding Dues" value={formatINR(outstanding)} icon={Receipt} tone="rose" />
@@ -212,6 +250,8 @@ export function BillingDashboard() {
           ))}
         </div>
       </div>
+        </>
+      )}
 
       {/* Collect Payment Modal */}
       <Modal open={!!payInvoice} title={`Record Payment — ${payInvoice?.invoiceNumber ?? ''}`} onClose={() => setPayInvoice(null)}>
