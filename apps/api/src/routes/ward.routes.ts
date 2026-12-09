@@ -31,9 +31,25 @@ wardRouter.get(
   '/beds',
   authenticate,
   requireRoles('ADMIN', 'DOCTOR', 'NURSE', 'RECEPTIONIST', 'BILLING'),
-  asyncHandler(async (_req, res) => {
-    const beds = await WardBed.find()
-      .populate('currentPatientId', 'mrn fullName gender bloodGroup careStatus phone')
+  asyncHandler(async (req, res) => {
+    const filter: Record<string, unknown> = {};
+    const wardType = typeof req.query.wardType === 'string' ? req.query.wardType.trim() : '';
+    const status = typeof req.query.status === 'string' ? req.query.status.trim() : '';
+
+    if (wardType) {
+      const titleCase = wardType.charAt(0).toUpperCase() + wardType.slice(1).toLowerCase();
+      filter.wardType = {
+        $in: Array.from(new Set([wardType, wardType.toUpperCase(), wardType.toLowerCase(), titleCase])),
+      };
+    }
+    if (status) {
+      filter.status = {
+        $in: Array.from(new Set([status, status.toUpperCase(), status.toLowerCase()])),
+      };
+    }
+
+    const beds = await WardBed.find(filter)
+      .populate('currentPatientId', 'mrn fullName dateOfBirth gender bloodGroup careStatus phone')
       .sort({ bedCode: 1 })
       .lean();
     res.json({ data: beds });
