@@ -1,11 +1,54 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { CalendarPlus, CheckCircle2, Search, UserPlus, Users } from 'lucide-react';
+import { CalendarPlus, CheckCircle2, Search, Sparkles, UserPlus, Users } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { KpiCard } from '../components/KpiCard';
 import { StatusBadge } from '../components/StatusBadge';
 import { Modal } from '../components/Modal';
 import { apiRequest, formatINR } from '../lib/api';
 import type { AppointmentRecord, DashboardOverview, DoctorRecord, PatientRecord } from '../lib/types';
+
+const INITIAL_PATIENT_FORM = {
+  fullName: '',
+  dateOfBirth: '1992-05-15',
+  gender: 'MALE',
+  bloodGroup: 'O+',
+  phone: '',
+  allergies: '',
+  address: '',
+  emergencyName: '',
+  emergencyRelation: 'Spouse',
+  emergencyPhone: '',
+};
+
+function computeAgeLabel(dateOfBirth: string): string {
+  if (!dateOfBirth) return '';
+  const dob = new Date(dateOfBirth);
+  if (Number.isNaN(dob.getTime())) return '';
+  const today = new Date();
+  let age = today.getFullYear() - dob.getFullYear();
+  const monthDiff = today.getMonth() - dob.getMonth();
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < dob.getDate())) {
+    age -= 1;
+  }
+  return age >= 0 && age <= 130 ? `${age} yrs` : '';
+}
+
+function parseAllergies(raw: string): string[] {
+  return Array.from(
+    new Set(
+      raw
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean)
+    )
+  );
+}
+
+function isValidPhone(phone: string): boolean {
+  const trimmed = phone.trim();
+  const digits = trimmed.replace(/\D/g, '');
+  return /^[+\d\s()-]{7,20}$/.test(trimmed) && digits.length >= 7 && digits.length <= 15;
+}
 
 export function ReceptionDashboard() {
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
@@ -18,18 +61,11 @@ export function ReceptionDashboard() {
   const [patientModal, setPatientModal] = useState(false);
   const [apptModal, setApptModal] = useState(false);
   const [error, setError] = useState('');
+  const [patientModalError, setPatientModalError] = useState('');
+  const [submittingPatient, setSubmittingPatient] = useState(false);
+  const [registeredBanner, setRegisteredBanner] = useState<{ fullName: string; mrn: string } | null>(null);
 
-  const [patientForm, setPatientForm] = useState({
-    fullName: '',
-    dateOfBirth: '1992-05-15',
-    gender: 'MALE',
-    bloodGroup: 'O+',
-    phone: '',
-    address: '',
-    emergencyName: '',
-    emergencyRelation: 'Spouse',
-    emergencyPhone: '',
-  });
+  const [patientForm, setPatientForm] = useState(INITIAL_PATIENT_FORM);
 
   const [apptForm, setApptForm] = useState({
     patientId: '',
@@ -61,28 +97,63 @@ export function ReceptionDashboard() {
 
   async function handleCreatePatient(e: FormEvent) {
     e.preventDefault();
-    setError('');
+    setPatientModalError('');
+
+    const fullName = patientForm.fullName.trim();
+    const phone = patientForm.phone.trim();
+    const address = patientForm.address.trim();
+    const emergencyName = patientForm.emergencyName.trim();
+    const emergencyRelation = patientForm.emergencyRelation.trim();
+    const emergencyPhone = patientForm.emergencyPhone.trim();
+
+    if (fullName.length < 2) {
+      setPatientModalError('Full name must be at least 2 characters.');
+      return;
+    }
+    if (!patientForm.dateOfBirth || !computeAgeLabel(patientForm.dateOfBirth)) {
+      setPatientModalError('Please enter a valid date of birth.');
+      return;
+    }
+    if (!isValidPhone(phone)) {
+      setPatientModalError('Please enter a valid phone number (7–15 digits).');
+      return;
+    }
+    if (address.length < 3) {
+      setPatientModalError('Address must be at least 3 characters.');
+      return;
+    }
+    if (emergencyName.length < 2 || emergencyRelation.length < 2 || !isValidPhone(emergencyPhone)) {
+      setPatientModalError('Please provide a valid emergency contact name, relation, and phone number.');
+      return;
+    }
+
+    setSubmittingPatient(true);
     try {
-      await apiRequest('/patients', {
-      method: 'POST',
-      body: JSON.stringify({
-        fullName: patientForm.fullName,
-        dateOfBirth: patientForm.dateOfBirth,
-        gender: patientForm.gender,
-        bloodGroup: patientForm.bloodGroup,
-        phone: patientForm.phone,
-        address: patientForm.address,
-        emergencyContact: {
-          name: patientForm.emergencyName,
-          relation: patientForm.emergencyRelation,
-          phone: patientForm.emergencyPhone,
-        },
-      }),
-    });
-    setPatientModal(false);
-    await load(query);
+      const created = await apiRequest<PatientRecord>('/patients', {
+        method: 'POST',
+        body: JSON.stringify({
+          fullName,
+          dateOfBirth: patientForm.dateOfBirth,
+          gender: patientForm.gender,
+          bloodGroup: patientForm.bloodGroup,
+          phone,
+          allergies: parseAllergies(patientForm.allergies),
+          address,
+          emergencyContact: {
+            name: emergencyName,
+            relation: emergencyRelation,
+            phone: emergencyPhone,
+          },
+        }),
+      });
+      setRegisteredBanner({ fullName: created.fullName, mrn: created.mrn });
+      setPatientForm(INITIAL_PATIENT_FORM);
+      setPatientModal(false);
+      await load(query);
     } catch (err) {
-      setError((err as Error).message);
+      setPatientModalError((err as Error).message);
+    } finally {
+      setSubmittingPatient(false);
     }
   }
 
@@ -137,6 +208,22 @@ export function ReceptionDashboard() {
           <button type="button" onClick={() => setError('')} className="font-semibold underline">Dismiss</button>
         </div>
       )}
+      {registeredBanner && (
+        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>
+              Registered <span className="font-semibold">{registeredBanner.fullName}</span> with Auto-MRN{' '}
+              <span className="font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-300">
+                {registeredBanner.mrn}
+              </span>
+            </span>
+          </div>
+          <button type="button" onClick={() => setRegisteredBanner(null)} className="font-semibold underline">
+            Dismiss
+          </button>
+        </div>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <KpiCard title="Total Registered Patients" value={patients.length} icon={Users} tone="navy" />
         <KpiCard
@@ -165,7 +252,10 @@ export function ReceptionDashboard() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setPatientModal(true)}
+            onClick={() => {
+              setPatientModalError('');
+              setPatientModal(true);
+            }}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F2942] hover:bg-slate-800 text-white text-xs font-semibold"
           >
             <UserPlus className="w-4 h-4" /> Register Patient
@@ -319,76 +409,174 @@ export function ReceptionDashboard() {
       </div>
 
       {/* Register Patient Modal */}
-      <Modal open={patientModal} title="Register New Patient (Auto-MRN)" onClose={() => setPatientModal(false)}>
-        <form onSubmit={handleCreatePatient} className="space-y-3">
-          <input
-            required
-            placeholder="Full Name"
-            value={patientForm.fullName}
-            onChange={(e) => setPatientForm({ ...patientForm, fullName: e.target.value })}
-            className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
-          />
-          <div className="grid grid-cols-3 gap-2">
-            <input
-              type="date"
-              required
-              value={patientForm.dateOfBirth}
-              onChange={(e) => setPatientForm({ ...patientForm, dateOfBirth: e.target.value })}
-              className="px-2.5 py-2 rounded-lg border border-slate-300 text-xs"
-            />
-            <select
-              value={patientForm.gender}
-              onChange={(e) => setPatientForm({ ...patientForm, gender: e.target.value })}
-              className="px-2.5 py-2 rounded-lg border border-slate-300 text-xs"
-            >
-              <option value="MALE">MALE</option>
-              <option value="FEMALE">FEMALE</option>
-              <option value="OTHER">OTHER</option>
-            </select>
-            <select
-              value={patientForm.bloodGroup}
-              onChange={(e) => setPatientForm({ ...patientForm, bloodGroup: e.target.value })}
-              className="px-2.5 py-2 rounded-lg border border-slate-300 text-xs"
-            >
-              {['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'].map((bg) => (
-                <option key={bg} value={bg}>{bg}</option>
-              ))}
-            </select>
+      <Modal
+        open={patientModal}
+        title="Register New Patient (Auto-MRN)"
+        onClose={() => {
+          setPatientModalError('');
+          setPatientModal(false);
+        }}
+      >
+        <form onSubmit={handleCreatePatient} noValidate className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+            <div className="flex items-center gap-1.5 text-slate-700">
+              <Sparkles className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+              <span>Medical Record Number assigned automatically on submit</span>
+            </div>
+            <span className="font-mono font-semibold text-[11px] px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200">
+              MRN-{String(1001 + patients.length).padStart(5, '0')} (Auto)
+            </span>
           </div>
-          <div className="grid grid-cols-2 gap-2">
+
+          {patientModalError && (
+            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+              {patientModalError}
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Full Name *</label>
             <input
               required
-              placeholder="Phone Number"
-              value={patientForm.phone}
-              onChange={(e) => setPatientForm({ ...patientForm, phone: e.target.value })}
-              className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
-            />
-            <input
-              required
-              placeholder="Address / City"
-              value={patientForm.address}
-              onChange={(e) => setPatientForm({ ...patientForm, address: e.target.value })}
-              className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
+              placeholder="e.g. Aarav Sharma"
+              value={patientForm.fullName}
+              onChange={(e) => setPatientForm({ ...patientForm, fullName: e.target.value })}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
             />
           </div>
-          <div className="grid grid-cols-2 gap-2">
-            <input
-              required
-              placeholder="Emergency Contact Name"
-              value={patientForm.emergencyName}
-              onChange={(e) => setPatientForm({ ...patientForm, emergencyName: e.target.value })}
-              className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
-            />
-            <input
-              required
-              placeholder="Emergency Phone"
-              value={patientForm.emergencyPhone}
-              onChange={(e) => setPatientForm({ ...patientForm, emergencyPhone: e.target.value })}
-              className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
-            />
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-medium text-slate-700">Date of Birth *</label>
+                {computeAgeLabel(patientForm.dateOfBirth) && (
+                  <span className="text-[11px] font-medium text-teal-700">
+                    {computeAgeLabel(patientForm.dateOfBirth)}
+                  </span>
+                )}
+              </div>
+              <input
+                type="date"
+                required
+                value={patientForm.dateOfBirth}
+                onChange={(e) => setPatientForm({ ...patientForm, dateOfBirth: e.target.value })}
+                className="w-full px-2.5 py-2 rounded-lg border border-slate-300 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Gender *</label>
+              <select
+                value={patientForm.gender}
+                onChange={(e) => setPatientForm({ ...patientForm, gender: e.target.value })}
+                className="w-full px-2.5 py-2 rounded-lg border border-slate-300 text-xs"
+              >
+                <option value="MALE">MALE</option>
+                <option value="FEMALE">FEMALE</option>
+                <option value="OTHER">OTHER</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Blood Group *</label>
+              <select
+                value={patientForm.bloodGroup}
+                onChange={(e) => setPatientForm({ ...patientForm, bloodGroup: e.target.value })}
+                className="w-full px-2.5 py-2 rounded-lg border border-slate-300 text-xs"
+              >
+                {['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'].map((bg) => (
+                  <option key={bg} value={bg}>{bg}</option>
+                ))}
+              </select>
+            </div>
           </div>
-          <button type="submit" className="w-full py-2.5 rounded-xl bg-[#0F2942] text-white text-sm font-semibold">
-            Create Patient Record
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Phone Number *</label>
+              <input
+                type="tel"
+                required
+                placeholder="+91 98765 43210"
+                value={patientForm.phone}
+                onChange={(e) => setPatientForm({ ...patientForm, phone: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Address / City *</label>
+              <input
+                required
+                placeholder="Address / City"
+                value={patientForm.address}
+                onChange={(e) => setPatientForm({ ...patientForm, address: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Allergies <span className="text-slate-400 font-normal">(comma-separated, optional)</span>
+            </label>
+            <input
+              placeholder="e.g. Penicillin, Peanuts, Sulfa"
+              value={patientForm.allergies}
+              onChange={(e) => setPatientForm({ ...patientForm, allergies: e.target.value })}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            />
+            {parseAllergies(patientForm.allergies).length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mt-1.5">
+                {parseAllergies(patientForm.allergies).map((tag) => (
+                  <span
+                    key={tag}
+                    className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-medium"
+                  >
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Emergency Contact *</label>
+              <input
+                required
+                placeholder="Contact Name"
+                value={patientForm.emergencyName}
+                onChange={(e) => setPatientForm({ ...patientForm, emergencyName: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Relation *</label>
+              <input
+                required
+                placeholder="Relation"
+                value={patientForm.emergencyRelation}
+                onChange={(e) => setPatientForm({ ...patientForm, emergencyRelation: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Emergency Phone *</label>
+              <input
+                type="tel"
+                required
+                placeholder="Emergency Phone"
+                value={patientForm.emergencyPhone}
+                onChange={(e) => setPatientForm({ ...patientForm, emergencyPhone: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={submittingPatient}
+            className="w-full py-2.5 rounded-xl bg-[#0F2942] hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold"
+          >
+            {submittingPatient ? 'Registering Patient...' : 'Create Patient Record'}
           </button>
         </form>
       </Modal>
