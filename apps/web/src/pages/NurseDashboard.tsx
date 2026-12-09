@@ -1,10 +1,24 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Activity, BedDouble, Gauge, HeartPulse, LogOut, Plus } from 'lucide-react';
+import {
+  Activity,
+  BedDouble,
+  Gauge,
+  HeartPulse,
+  Loader2,
+  LogOut,
+  Plus,
+  Search,
+} from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { KpiCard } from '../components/KpiCard';
 import { Modal } from '../components/Modal';
 import { apiRequest, formatDateTime, formatINR } from '../lib/api';
-import type { DashboardOverview, PatientRecord, VitalRecordItem, WardBedRecord } from '../lib/types';
+import type {
+  DashboardOverview,
+  PatientRecord,
+  VitalRecordItem,
+  WardBedRecord,
+} from '../lib/types';
 
 const WARD_FILTER_TABS = [
   { value: 'ALL', label: 'All' },
@@ -14,7 +28,10 @@ const WARD_FILTER_TABS = [
   { value: 'MATERNITY', label: 'Maternity' },
 ] as const;
 
-const BED_CARD_STYLES: Record<string, { card: string; dot: string; statusBadge: string }> = {
+const BED_CARD_STYLES: Record<
+  string,
+  { card: string; dot: string; statusBadge: string }
+> = {
   AVAILABLE: {
     card: 'bg-emerald-50/50 border-emerald-200',
     dot: 'bg-emerald-500',
@@ -56,6 +73,10 @@ export function NurseDashboard() {
   const [error, setError] = useState('');
   const [admitBed, setAdmitBed] = useState<WardBedRecord | null>(null);
   const [selectedPatientId, setSelectedPatientId] = useState('');
+  const [admitPatientSearch, setAdmitPatientSearch] = useState('');
+  const [assignedNurseName, setAssignedNurseName] = useState('');
+  const [admitting, setAdmitting] = useState(false);
+  const [admitError, setAdmitError] = useState('');
   const [vitalModal, setVitalModal] = useState(false);
   const [vitalForm, setVitalForm] = useState({
     patientId: '',
@@ -84,7 +105,10 @@ export function NurseDashboard() {
 
       if (pts.length > 0) {
         setSelectedPatientId((prev) => prev || pts[0]._id);
-        setVitalForm((prev) => ({ ...prev, patientId: prev.patientId || pts[0]._id }));
+        setVitalForm((prev) => ({
+          ...prev,
+          patientId: prev.patientId || pts[0]._id,
+        }));
       }
     } finally {
       setLoading(false);
@@ -95,22 +119,75 @@ export function NurseDashboard() {
     load().catch((err) => setError((err as Error).message));
   }, []);
 
+  function openAdmitModal(bed: WardBedRecord) {
+    setAdmitError('');
+    setAdmitPatientSearch('');
+    setAssignedNurseName('');
+    setAdmitBed(bed);
+  }
+
+  function closeAdmitModal() {
+    if (admitting) return;
+    setAdmitError('');
+    setAdmitPatientSearch('');
+    setAssignedNurseName('');
+    setAdmitBed(null);
+  }
+
+  const normalizedAdmitSearch = admitPatientSearch.trim().toLowerCase();
+  const filteredAdmitPatients = normalizedAdmitSearch
+    ? patients.filter(
+        (p) =>
+          p.fullName.toLowerCase().includes(normalizedAdmitSearch) ||
+          p.mrn.toLowerCase().includes(normalizedAdmitSearch) ||
+          p.phone.toLowerCase().includes(normalizedAdmitSearch),
+      )
+    : patients;
+
+  const resolvedAdmitPatientId = filteredAdmitPatients.some(
+    (p) => p._id === selectedPatientId,
+  )
+    ? selectedPatientId
+    : filteredAdmitPatients[0]?._id ?? '';
+
   async function handleAdmit(e: FormEvent) {
     e.preventDefault();
-    if (!admitBed) return;
 
-    setError('');
+    if (!admitBed || admitting) return;
+
+    if (!resolvedAdmitPatientId) {
+      setAdmitError('Please select a patient to admit.');
+      return;
+    }
+
+    setAdmitError('');
+    setAdmitting(true);
 
     try {
+      const payload: { patientId: string; assignedNurseName?: string } = {
+        patientId: resolvedAdmitPatientId,
+      };
+      const trimmedNurse = assignedNurseName.trim();
+
+      if (trimmedNurse) {
+        payload.assignedNurseName = trimmedNurse;
+      }
+
       await apiRequest(`/wards/beds/${admitBed._id}/admit`, {
         method: 'POST',
-        body: JSON.stringify({ patientId: selectedPatientId }),
+        body: JSON.stringify(payload),
       });
 
       setAdmitBed(null);
+      setAdmitPatientSearch('');
+      setAssignedNurseName('');
       await load();
     } catch (err) {
-      setError((err as Error).message);
+      setAdmitError(
+        (err as Error).message || 'Failed to admit patient to bed.',
+      );
+    } finally {
+      setAdmitting(false);
     }
   }
 
@@ -151,9 +228,14 @@ export function NurseDashboard() {
   }
 
   const totalBeds = beds.length;
-  const occupied = beds.filter((b) => String(b.status).toUpperCase() === 'OCCUPIED').length;
-  const available = beds.filter((b) => String(b.status).toUpperCase() === 'AVAILABLE').length;
-  const occupancyPct = totalBeds > 0 ? Math.round((occupied / totalBeds) * 100) : 0;
+  const occupied = beds.filter(
+    (b) => String(b.status).toUpperCase() === 'OCCUPIED',
+  ).length;
+  const available = beds.filter(
+    (b) => String(b.status).toUpperCase() === 'AVAILABLE',
+  ).length;
+  const occupancyPct =
+    totalBeds > 0 ? Math.round((occupied / totalBeds) * 100) : 0;
 
   const wardBreakdown = Array.from(
     beds.reduce((acc, bed) => {
@@ -200,9 +282,15 @@ export function NurseDashboard() {
       )}
 
       {loading ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" aria-label="Loading nurse KPIs">
+        <div
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
+          aria-label="Loading nurse KPIs"
+        >
           {[0, 1, 2, 3].map((idx) => (
-            <div key={idx} className="h-24 rounded-xl bg-white border border-slate-200 p-4 animate-pulse">
+            <div
+              key={idx}
+              className="h-24 rounded-xl bg-white border border-slate-200 p-4 animate-pulse"
+            >
               <div className="h-3 w-24 bg-slate-200 rounded mb-3" />
               <div className="h-6 w-16 bg-slate-200 rounded" />
             </div>
@@ -224,8 +312,12 @@ export function NurseDashboard() {
                 <p className="text-xs font-medium uppercase tracking-wider text-emerald-700">
                   Available Beds
                 </p>
-                <p className="mt-1.5 text-2xl font-bold text-emerald-900">{available}</p>
-                <p className="mt-1 text-xs text-emerald-700">Ready for admission</p>
+                <p className="mt-1.5 text-2xl font-bold text-emerald-900">
+                  {available}
+                </p>
+                <p className="mt-1 text-xs text-emerald-700">
+                  Ready for admission
+                </p>
               </div>
               <div className="p-2.5 rounded-lg shrink-0 bg-emerald-600 text-white">
                 <Activity className="w-5 h-5" />
@@ -238,7 +330,13 @@ export function NurseDashboard() {
             value={`${occupancyPct}%`}
             subtitle={`${occupied} of ${totalBeds} beds occupied`}
             icon={Gauge}
-            tone={occupancyPct >= 85 ? 'rose' : occupancyPct >= 60 ? 'amber' : 'teal'}
+            tone={
+              occupancyPct >= 85
+                ? 'rose'
+                : occupancyPct >= 60
+                  ? 'amber'
+                  : 'teal'
+            }
           />
 
           <KpiCard
@@ -263,7 +361,8 @@ export function NurseDashboard() {
             </p>
           </div>
           <span className="text-xs font-semibold text-slate-700">
-            Overall: <span className="font-mono text-teal-700">{occupancyPct}%</span>
+            Overall:{' '}
+            <span className="font-mono text-teal-700">{occupancyPct}%</span>
           </span>
         </div>
 
@@ -292,14 +391,18 @@ export function NurseDashboard() {
                 className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs"
               >
                 <div className="flex items-center justify-between gap-1">
-                  <span className="font-semibold text-slate-800">{w.wardType}</span>
+                  <span className="font-semibold text-slate-800">
+                    {w.wardType}
+                  </span>
                   <span className="font-mono text-[11px] font-semibold text-slate-600">
                     {w.pct}%
                   </span>
                 </div>
                 <div className="text-[11px] text-slate-500 mt-0.5">
                   {w.occupied}/{w.total} occupied •{' '}
-                  <span className="text-emerald-700 font-medium">{w.available} free</span>
+                  <span className="text-emerald-700 font-medium">
+                    {w.available} free
+                  </span>
                 </div>
               </div>
             ))}
@@ -311,9 +414,12 @@ export function NurseDashboard() {
       <div className="bg-white rounded-xl border border-slate-200 p-5">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
           <div>
-            <h3 className="text-sm font-semibold text-slate-900">Hospital Ward & Bed Matrix</h3>
+            <h3 className="text-sm font-semibold text-slate-900">
+              Hospital Ward & Bed Matrix
+            </h3>
             <p className="text-xs text-slate-500">
-              Click an available bed to admit an inpatient or discharge an occupied bed
+              Click an available bed to admit an inpatient or discharge an
+              occupied bed
             </p>
           </div>
           <button
@@ -330,7 +436,9 @@ export function NurseDashboard() {
             const count =
               tab.value === 'ALL'
                 ? beds.length
-                : beds.filter((b) => String(b.wardType).toUpperCase() === tab.value).length;
+                : beds.filter(
+                    (b) => String(b.wardType).toUpperCase() === tab.value,
+                  ).length;
             const active = wardFilter === tab.value;
 
             return (
@@ -347,7 +455,9 @@ export function NurseDashboard() {
                 <span>{tab.label}</span>
                 <span
                   className={`px-1.5 py-0.2 rounded-full text-[10px] ${
-                    active ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-700'
+                    active
+                      ? 'bg-white/20 text-white'
+                      : 'bg-slate-200/80 text-slate-700'
                   }`}
                 >
                   {count}
@@ -364,7 +474,8 @@ export function NurseDashboard() {
               No beds found in the selected ward
             </p>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              Switch ward filters to view available or occupied beds across other units.
+              Switch ward filters to view available or occupied beds across
+              other units.
             </p>
             {wardFilter !== 'ALL' && (
               <button
@@ -381,9 +492,11 @@ export function NurseDashboard() {
             {filteredBeds.map((bed) => {
               const normalizedStatus = String(bed.status).toUpperCase();
               const normalizedWard = String(bed.wardType).toUpperCase();
-              const style = BED_CARD_STYLES[normalizedStatus] ?? BED_CARD_STYLES.MAINTENANCE;
+              const style =
+                BED_CARD_STYLES[normalizedStatus] ?? BED_CARD_STYLES.MAINTENANCE;
               const wardBadgeStyle =
-                WARD_TYPE_BADGES[normalizedWard] ?? 'bg-slate-100 text-slate-700 border-slate-200';
+                WARD_TYPE_BADGES[normalizedWard] ??
+                'bg-slate-100 text-slate-700 border-slate-200';
 
               return (
                 <div
@@ -398,7 +511,9 @@ export function NurseDashboard() {
                       <span
                         className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border ${style.statusBadge}`}
                       >
-                        <span className={`w-1.5 h-1.5 rounded-full ${style.dot}`} />
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${style.dot}`}
+                        />
                         {normalizedStatus}
                       </span>
                     </div>
@@ -410,7 +525,9 @@ export function NurseDashboard() {
                         {bed.wardType}
                       </span>
                       {bed.wardName && (
-                        <span className="text-xs font-medium text-slate-700">{bed.wardName}</span>
+                        <span className="text-xs font-medium text-slate-700">
+                          {bed.wardName}
+                        </span>
                       )}
                     </div>
 
@@ -427,7 +544,9 @@ export function NurseDashboard() {
                           {bed.currentPatientId.fullName}
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          <span className="font-mono">{bed.currentPatientId.mrn}</span>
+                          <span className="font-mono">
+                            {bed.currentPatientId.mrn}
+                          </span>
                           {bed.currentPatientId.bloodGroup
                             ? ` • ${bed.currentPatientId.bloodGroup}`
                             : ''}
@@ -450,7 +569,7 @@ export function NurseDashboard() {
                     {normalizedStatus === 'AVAILABLE' && (
                       <button
                         type="button"
-                        onClick={() => setAdmitBed(bed)}
+                        onClick={() => openAdmitModal(bed)}
                         className="w-full py-1.5 rounded-lg bg-[#0F2942] hover:bg-slate-800 text-white text-xs font-semibold"
                       >
                         Admit Patient
@@ -499,7 +618,9 @@ export function NurseDashboard() {
                   <tr key={v._id}>
                     <td className="py-2.5 pr-3 font-semibold text-slate-900">
                       {pt?.fullName ?? 'Patient'}{' '}
-                      <span className="text-slate-400 font-normal">{pt?.mrn}</span>
+                      <span className="text-slate-400 font-normal">
+                        {pt?.mrn}
+                      </span>
                     </td>
                     <td className="py-2.5 pr-3 font-mono">
                       {v.bpSystolic}/{v.bpDiastolic}
@@ -508,9 +629,15 @@ export function NurseDashboard() {
                     <td className="py-2.5 pr-3 font-mono font-semibold text-teal-700">
                       {v.spo2}%
                     </td>
-                    <td className="py-2.5 pr-3 font-mono">{v.temperatureC} °C</td>
-                    <td className="py-2.5 pr-3 text-slate-600">{v.recordedByName}</td>
-                    <td className="py-2.5 text-slate-400">{formatDateTime(v.createdAt)}</td>
+                    <td className="py-2.5 pr-3 font-mono">
+                      {v.temperatureC} °C
+                    </td>
+                    <td className="py-2.5 pr-3 text-slate-600">
+                      {v.recordedByName}
+                    </td>
+                    <td className="py-2.5 text-slate-400">
+                      {formatDateTime(v.createdAt)}
+                    </td>
                   </tr>
                 );
               })}
@@ -522,31 +649,100 @@ export function NurseDashboard() {
       {/* Admit Modal */}
       <Modal
         open={!!admitBed}
-        title={`Admit Patient to ${admitBed?.bedCode ?? ''}`}
-        onClose={() => setAdmitBed(null)}
+        title={
+          admitBed
+            ? `Admit Patient to ${admitBed.bedCode} (${admitBed.wardType})`
+            : 'Admit Patient'
+        }
+        onClose={closeAdmitModal}
       >
         <form onSubmit={handleAdmit} className="space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Select Patient
+          {admitBed && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+              <div>
+                <span className="font-mono font-bold text-slate-900">
+                  {admitBed.bedCode}
+                </span>
+                {admitBed.wardName && (
+                  <span className="text-slate-600 ml-2">
+                    • {admitBed.wardName}
+                  </span>
+                )}
+                {admitBed.floor && (
+                  <span className="text-slate-500 ml-2">
+                    • {admitBed.floor}
+                  </span>
+                )}
+              </div>
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                {admitBed.wardType}
+              </span>
+            </div>
+          )}
+
+          {admitError && (
+            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+              {admitError}
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <label className="block text-xs font-medium text-slate-700">
+              Search &amp; Select Patient *
             </label>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Search by patient name, MRN, or phone..."
+                value={admitPatientSearch}
+                onChange={(e) => setAdmitPatientSearch(e.target.value)}
+                disabled={admitting}
+                className="w-full pl-8 pr-3 py-2 rounded-lg border border-slate-300 text-xs"
+              />
+            </div>
             <select
-              value={selectedPatientId}
+              value={resolvedAdmitPatientId}
               onChange={(e) => setSelectedPatientId(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+              disabled={filteredAdmitPatients.length === 0 || admitting}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white disabled:bg-slate-100"
             >
-              {patients.map((p) => (
-                <option key={p._id} value={p._id}>
-                  {p.fullName} ({p.mrn}) — {p.careStatus}
-                </option>
-              ))}
+              {filteredAdmitPatients.length === 0 ? (
+                <option value="">No matching patients found</option>
+              ) : (
+                filteredAdmitPatients.map((p) => (
+                  <option key={p._id} value={p._id}>
+                    {p.fullName} ({p.mrn}) — {p.careStatus}
+                  </option>
+                ))
+              )}
             </select>
           </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Assigned Nurse Name{' '}
+              <span className="text-slate-400 font-normal">(optional)</span>
+            </label>
+            <input
+              type="text"
+              placeholder="Defaults to current logged-in nurse if left blank"
+              value={assignedNurseName}
+              onChange={(e) => setAssignedNurseName(e.target.value)}
+              disabled={admitting}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            />
+          </div>
+
           <button
             type="submit"
-            className="w-full py-2.5 rounded-xl bg-teal-600 text-white text-sm font-semibold"
+            disabled={admitting || !resolvedAdmitPatientId}
+            className="w-full py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
           >
-            Confirm Admission (Atomic Transaction)
+            {admitting && <Loader2 className="w-4 h-4 animate-spin" />}
+            {admitting
+              ? 'Admitting Patient...'
+              : 'Confirm Admission (Atomic Transaction)'}
           </button>
         </form>
       </Modal>
@@ -560,7 +756,9 @@ export function NurseDashboard() {
         <form onSubmit={handleRecordVitals} className="space-y-3">
           <select
             value={vitalForm.patientId}
-            onChange={(e) => setVitalForm({ ...vitalForm, patientId: e.target.value })}
+            onChange={(e) =>
+              setVitalForm({ ...vitalForm, patientId: e.target.value })
+            }
             className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
           >
             {patients.map((p) => (
@@ -577,7 +775,10 @@ export function NurseDashboard() {
                 type="number"
                 value={vitalForm.bpSystolic}
                 onChange={(e) =>
-                  setVitalForm({ ...vitalForm, bpSystolic: Number(e.target.value) })
+                  setVitalForm({
+                    ...vitalForm,
+                    bpSystolic: Number(e.target.value),
+                  })
                 }
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-sm"
               />
@@ -588,7 +789,10 @@ export function NurseDashboard() {
                 type="number"
                 value={vitalForm.bpDiastolic}
                 onChange={(e) =>
-                  setVitalForm({ ...vitalForm, bpDiastolic: Number(e.target.value) })
+                  setVitalForm({
+                    ...vitalForm,
+                    bpDiastolic: Number(e.target.value),
+                  })
                 }
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-sm"
               />
@@ -599,7 +803,10 @@ export function NurseDashboard() {
                 type="number"
                 value={vitalForm.heartRate}
                 onChange={(e) =>
-                  setVitalForm({ ...vitalForm, heartRate: Number(e.target.value) })
+                  setVitalForm({
+                    ...vitalForm,
+                    heartRate: Number(e.target.value),
+                  })
                 }
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-sm"
               />
@@ -609,7 +816,9 @@ export function NurseDashboard() {
               <input
                 type="number"
                 value={vitalForm.spo2}
-                onChange={(e) => setVitalForm({ ...vitalForm, spo2: Number(e.target.value) })}
+                onChange={(e) =>
+                  setVitalForm({ ...vitalForm, spo2: Number(e.target.value) })
+                }
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-sm"
               />
             </div>
@@ -620,7 +829,10 @@ export function NurseDashboard() {
                 step="0.1"
                 value={vitalForm.temperatureC}
                 onChange={(e) =>
-                  setVitalForm({ ...vitalForm, temperatureC: Number(e.target.value) })
+                  setVitalForm({
+                    ...vitalForm,
+                    temperatureC: Number(e.target.value),
+                  })
                 }
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-sm"
               />
@@ -631,7 +843,10 @@ export function NurseDashboard() {
                 type="number"
                 value={vitalForm.respiratoryRate}
                 onChange={(e) =>
-                  setVitalForm({ ...vitalForm, respiratoryRate: Number(e.target.value) })
+                  setVitalForm({
+                    ...vitalForm,
+                    respiratoryRate: Number(e.target.value),
+                  })
                 }
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-sm"
               />
@@ -641,7 +856,9 @@ export function NurseDashboard() {
           <input
             placeholder="Nursing shift observation notes"
             value={vitalForm.notes}
-            onChange={(e) => setVitalForm({ ...vitalForm, notes: e.target.value })}
+            onChange={(e) =>
+              setVitalForm({ ...vitalForm, notes: e.target.value })
+            }
             className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
           />
 
