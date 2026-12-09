@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Activity, BedDouble, HeartPulse, LogOut, Plus } from 'lucide-react';
+import { Activity, AlertTriangle, BedDouble, HeartPulse, LogOut, Plus, RefreshCw, Search } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { KpiCard } from '../components/KpiCard';
 import { StatusBadge } from '../components/StatusBadge';
@@ -7,11 +7,23 @@ import { Modal } from '../components/Modal';
 import { apiRequest, formatDateTime, formatINR } from '../lib/api';
 import type { DashboardOverview, PatientRecord, VitalRecordItem, WardBedRecord } from '../lib/types';
 
+type VitalRecordResponse = VitalRecordItem & {
+  systolicBP?: number;
+  diastolicBP?: number;
+  temperature?: number;
+  recordedAt?: string;
+  recordedBy?: { _id: string; fullName?: string; role?: string } | string;
+};
+
 export function NurseDashboard() {
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
   const [beds, setBeds] = useState<WardBedRecord[]>([]);
   const [patients, setPatients] = useState<PatientRecord[]>([]);
   const [vitals, setVitals] = useState<VitalRecordItem[]>([]);
+  const [loadingVitals, setLoadingVitals] = useState(true);
+  const [refreshingVitals, setRefreshingVitals] = useState(false);
+  const [vitalsSearch, setVitalsSearch] = useState('');
+  const [vitalsError, setVitalsError] = useState('');
   const [admitBed, setAdmitBed] = useState<WardBedRecord | null>(null);
   const [selectedPatientId, setSelectedPatientId] = useState('');
   const [vitalModal, setVitalModal] = useState(false);
@@ -27,24 +39,40 @@ export function NurseDashboard() {
   });
 
   async function load() {
-    const [ov, b, pts, v] = await Promise.all([
-      apiRequest<DashboardOverview>('/dashboard/overview'),
-      apiRequest<WardBedRecord[]>('/wards/beds'),
-      apiRequest<PatientRecord[]>('/patients'),
-      apiRequest<VitalRecordItem[]>('/wards/vitals'),
-    ]);
-    setOverview(ov);
-    setBeds(b);
-    setPatients(pts);
-    setVitals(v);
-    if (pts.length > 0) {
-      setSelectedPatientId((prev) => prev || pts[0]._id);
-      setVitalForm((prev) => ({ ...prev, patientId: prev.patientId || pts[0]._id }));
+    try {
+      const [ov, b, pts, v] = await Promise.all([
+        apiRequest<DashboardOverview>('/dashboard/overview'),
+        apiRequest<WardBedRecord[]>('/wards/beds'),
+        apiRequest<PatientRecord[]>('/patients'),
+        apiRequest<VitalRecordItem[]>('/wards/vitals'),
+      ]);
+      setOverview(ov);
+      setBeds(b);
+      setPatients(pts);
+      setVitals(v);
+      if (pts.length > 0) {
+        setSelectedPatientId((prev) => prev || pts[0]._id);
+        setVitalForm((prev) => ({ ...prev, patientId: prev.patientId || pts[0]._id }));
+      }
+    } finally {
+      setLoadingVitals(false);
+    }
+  }
+
+  async function handleRefreshVitals() {
+    setRefreshingVitals(true);
+    setVitalsError('');
+    try {
+      await load();
+    } catch (err) {
+      setVitalsError((err as Error).message || 'Failed to refresh vitals.');
+    } finally {
+      setRefreshingVitals(false);
     }
   }
 
   useEffect(() => {
-    load().catch(console.error);
+    load().catch((err) => setVitalsError((err as Error).message));
   }, []);
 
   async function handleAdmit(e: FormEvent) {
@@ -176,40 +204,200 @@ export function NurseDashboard() {
 
       {/* Recent Vitals Feed */}
       <div className="bg-white rounded-xl border border-slate-200 p-5">
-        <h3 className="text-sm font-semibold text-slate-900 mb-3">Latest Nursing Vitals Monitoring</h3>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 text-slate-500 uppercase">
-                <th className="py-2 pr-3">Patient</th>
-                <th className="py-2 pr-3">BP (mmHg)</th>
-                <th className="py-2 pr-3">HR (bpm)</th>
-                <th className="py-2 pr-3">SpO2</th>
-                <th className="py-2 pr-3">Temp</th>
-                <th className="py-2 pr-3">Recorded By</th>
-                <th className="py-2">Time</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {vitals.map((v) => {
-                const pt = typeof v.patientId === 'object' ? v.patientId : null;
-                return (
-                  <tr key={v._id}>
-                    <td className="py-2.5 pr-3 font-semibold text-slate-900">
-                      {pt?.fullName ?? 'Patient'} <span className="text-slate-400 font-normal">{pt?.mrn}</span>
-                    </td>
-                    <td className="py-2.5 pr-3 font-mono">{v.bpSystolic}/{v.bpDiastolic}</td>
-                    <td className="py-2.5 pr-3 font-mono">{v.heartRate}</td>
-                    <td className="py-2.5 pr-3 font-mono font-semibold text-teal-700">{v.spo2}%</td>
-                    <td className="py-2.5 pr-3 font-mono">{v.temperatureC} °C</td>
-                    <td className="py-2.5 pr-3 text-slate-600">{v.recordedByName}</td>
-                    <td className="py-2.5 text-slate-400">{formatDateTime(v.createdAt)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">
+              Latest Nursing Vitals Monitoring
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              Out-of-range alerts highlighted for SpO2 &lt; 94%, Temp &gt; 38 °C, BP (&lt;90 / &gt;140), HR (&lt;55 / &gt;110)
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Filter by patient name or MRN..."
+                value={vitalsSearch}
+                onChange={(e) => setVitalsSearch(e.target.value)}
+                className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 text-xs w-56"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={handleRefreshVitals}
+              disabled={refreshingVitals}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-60 text-xs font-medium text-slate-700"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshingVitals ? 'animate-spin' : ''}`} />
+              {refreshingVitals ? 'Refreshing...' : 'Refresh'}
+            </button>
+          </div>
         </div>
+
+        {vitalsError && (
+          <div className="mb-3 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between">
+            <span>{vitalsError}</span>
+            <button type="button" onClick={() => setVitalsError('')} className="font-semibold underline">
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {(() => {
+          const normalizedQuery = vitalsSearch.trim().toLowerCase();
+          const filteredVitals = normalizedQuery
+            ? vitals.filter((v) => {
+                const pt = typeof v.patientId === 'object' ? v.patientId : null;
+                const nameMatch = pt?.fullName?.toLowerCase().includes(normalizedQuery) ?? false;
+                const mrnMatch = pt?.mrn?.toLowerCase().includes(normalizedQuery) ?? false;
+                return nameMatch || mrnMatch;
+              })
+            : vitals;
+
+          if (loadingVitals && vitals.length === 0) {
+            return (
+              <div className="space-y-2 py-2" aria-label="Loading nursing vitals">
+                {[0, 1, 2, 3].map((row) => (
+                  <div
+                    key={row}
+                    className="h-10 rounded-lg bg-slate-100 animate-pulse border border-slate-200/60"
+                  />
+                ))}
+              </div>
+            );
+          }
+
+          if (filteredVitals.length === 0) {
+            return (
+              <div className="py-10 px-4 text-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50">
+                <HeartPulse className="w-7 h-7 text-slate-400 mx-auto mb-2" />
+                <p className="text-xs font-semibold text-slate-700">
+                  {normalizedQuery ? 'No vital records match your patient filter' : 'No nursing vitals recorded yet'}
+                </p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  {normalizedQuery
+                    ? 'Try clearing or adjusting the patient search filter.'
+                    : 'Use Record Patient Vitals above to log the first set of readings.'}
+                </p>
+                {normalizedQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setVitalsSearch('')}
+                    className="mt-3 px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    Clear Filter
+                  </button>
+                )}
+              </div>
+            );
+          }
+
+          return (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500 uppercase">
+                    <th className="py-2 pr-3">Patient</th>
+                    <th className="py-2 pr-3">BP (mmHg)</th>
+                    <th className="py-2 pr-3">HR (bpm)</th>
+                    <th className="py-2 pr-3">SpO2</th>
+                    <th className="py-2 pr-3">Temp</th>
+                    <th className="py-2 pr-3">Recorded By</th>
+                    <th className="py-2">Timestamp</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredVitals.map((v) => {
+                    const ext = v as VitalRecordResponse;
+                    const pt = typeof v.patientId === 'object' ? v.patientId : null;
+                    const sys = ext.systolicBP ?? v.bpSystolic;
+                    const dia = ext.diastolicBP ?? v.bpDiastolic;
+                    const temp = ext.temperature ?? v.temperatureC;
+                    const recordedBy =
+                      (typeof ext.recordedBy === 'object' ? ext.recordedBy?.fullName : undefined) ??
+                      v.recordedByName ??
+                      'Nurse';
+                    const timestamp = ext.recordedAt ?? v.createdAt;
+
+                    const bpWarn = typeof sys === 'number' && (sys > 140 || sys < 90);
+                    const hrWarn = v.heartRate > 110 || v.heartRate < 55;
+                    const spo2Critical = v.spo2 < 90;
+                    const spo2Warn = v.spo2 < 94;
+                    const tempWarn = typeof temp === 'number' && (temp > 38 || temp < 35.5);
+
+                    return (
+                      <tr key={v._id} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 pr-3">
+                          <div className="font-semibold text-slate-900">{pt?.fullName ?? 'Patient'}</div>
+                          <div className="text-[11px] font-mono text-slate-500">{pt?.mrn ?? '—'}</div>
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono whitespace-nowrap">
+                          <span className={bpWarn ? 'font-semibold text-amber-700' : 'text-slate-800'}>
+                            {sys}/{dia}
+                          </span>
+                          {bpWarn && (
+                            <span className="ml-1.5 inline-flex items-center px-1.5 py-0.2 rounded bg-amber-50 border border-amber-200 text-[10px] text-amber-800 font-sans">
+                              {sys > 140 ? 'High' : 'Low'}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono whitespace-nowrap">
+                          <span className={hrWarn ? 'font-semibold text-amber-700' : 'text-slate-800'}>
+                            {v.heartRate}
+                          </span>
+                          {hrWarn && (
+                            <span className="ml-1.5 inline-flex items-center px-1.5 py-0.2 rounded bg-amber-50 border border-amber-200 text-[10px] text-amber-800 font-sans">
+                              {v.heartRate > 110 ? 'High' : 'Low'}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono whitespace-nowrap">
+                          <span
+                            className={`font-semibold ${
+                              spo2Critical
+                                ? 'text-rose-700'
+                                : spo2Warn
+                                ? 'text-amber-700'
+                                : 'text-teal-700'
+                            }`}
+                          >
+                            {v.spo2}%
+                          </span>
+                          {spo2Warn && (
+                            <span
+                              className={`ml-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded border text-[10px] font-sans ${
+                                spo2Critical
+                                  ? 'bg-rose-50 border-rose-200 text-rose-800'
+                                  : 'bg-amber-50 border-amber-200 text-amber-800'
+                              }`}
+                            >
+                              <AlertTriangle className="w-2.5 h-2.5" />
+                              Low
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono whitespace-nowrap">
+                          <span className={tempWarn ? 'font-semibold text-rose-700' : 'text-slate-800'}>
+                            {temp} °C
+                          </span>
+                          {tempWarn && (
+                            <span className="ml-1.5 inline-flex items-center px-1.5 py-0.2 rounded bg-rose-50 border border-rose-200 text-[10px] text-rose-800 font-sans">
+                              {temp > 38 ? 'Fever' : 'Low'}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 pr-3 text-slate-600">{recordedBy}</td>
+                        <td className="py-2.5 text-slate-400 whitespace-nowrap">{formatDateTime(timestamp)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Admit Modal */}
