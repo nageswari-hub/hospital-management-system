@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { CalendarPlus, CheckCircle2, Search, UserPlus, Users } from 'lucide-react';
+import { CalendarPlus, CheckCircle2, Loader2, Search, UserPlus, Users } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { KpiCard } from '../components/KpiCard';
 import { StatusBadge } from '../components/StatusBadge';
@@ -18,6 +18,8 @@ export function ReceptionDashboard() {
   const [patientModal, setPatientModal] = useState(false);
   const [apptModal, setApptModal] = useState(false);
   const [error, setError] = useState('');
+  const [actionRow, setActionRow] = useState<{ id: string; type: 'check_in' | 'cancel' } | null>(null);
+  const [queueNotice, setQueueNotice] = useState<{ tokenNumber: string; message: string } | null>(null);
 
   const [patientForm, setPatientForm] = useState({
     fullName: '',
@@ -90,26 +92,47 @@ export function ReceptionDashboard() {
     e.preventDefault();
     setError('');
     try {
-      await apiRequest('/appointments', {
-      method: 'POST',
-      body: JSON.stringify({
-        ...apptForm,
-        scheduledAt: new Date().toISOString(),
-      }),
-    });
-    setApptModal(false);
-    await load(query);
+      const created = await apiRequest<AppointmentRecord>('/appointments', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...apptForm,
+          scheduledAt: new Date().toISOString(),
+        }),
+      });
+      if (created?.tokenNumber) {
+        setQueueNotice({
+          tokenNumber: created.tokenNumber,
+          message: `Appointment booked${created.patientId?.fullName ? ` for ${created.patientId.fullName}` : ''} — generated token`,
+        });
+      }
+      setApptModal(false);
+      await load(query);
     } catch (err) {
       setError((err as Error).message);
     }
   }
 
-  async function handleCheckIn(id: string) {
-    await apiRequest(`/appointments/${id}/status`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status: 'CHECKED_IN' }),
-    });
-    await load(query);
+  async function handleCheckIn(appt: AppointmentRecord) {
+    if (actionRow?.id === appt._id) return;
+    setError('');
+    setQueueNotice(null);
+    setActionRow({ id: appt._id, type: 'check_in' });
+    try {
+      const updated = await apiRequest<AppointmentRecord>(`/appointments/${appt._id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'CHECKED_IN' }),
+      });
+      const tokenNumber = updated?.tokenNumber || appt.tokenNumber;
+      setQueueNotice({
+        tokenNumber,
+        message: `${appt.patientId?.fullName ? `${appt.patientId.fullName} checked in` : 'Patient checked in'} — Token`,
+      });
+      await load(query);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setActionRow(null);
+    }
   }
 
   async function handleToggleDoctorAvailability(id: string) {
@@ -117,12 +140,22 @@ export function ReceptionDashboard() {
     await load(query);
   }
 
-  async function handleCancelAppointment(id: string) {
-    await apiRequest(`/appointments/${id}/status`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status: 'CANCELLED' }),
-    });
-    await load(query);
+  async function handleCancelAppointment(appt: AppointmentRecord) {
+    if (actionRow?.id === appt._id) return;
+    setError('');
+    setQueueNotice(null);
+    setActionRow({ id: appt._id, type: 'cancel' });
+    try {
+      await apiRequest(`/appointments/${appt._id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'CANCELLED' }),
+      });
+      await load(query);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setActionRow(null);
+    }
   }
 
   return (
@@ -199,6 +232,22 @@ export function ReceptionDashboard() {
               ))}
             </select>
           </div>
+          {queueNotice && (
+            <div className="mb-3 p-2.5 rounded-xl bg-teal-50 border border-teal-200 text-teal-800 text-xs flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0" />
+                <span>
+                  {queueNotice.message}{' '}
+                  <span className="font-mono font-bold px-1.5 py-0.5 rounded bg-teal-100 border border-teal-300">
+                    {queueNotice.tokenNumber}
+                  </span>
+                </span>
+              </div>
+              <button type="button" onClick={() => setQueueNotice(null)} className="font-semibold underline shrink-0">
+                Dismiss
+              </button>
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
@@ -233,17 +282,22 @@ export function ReceptionDashboard() {
                         <>
                           <button
                             type="button"
-                            onClick={() => handleCheckIn(a._id)}
-                            className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-medium"
+                            disabled={actionRow?.id === a._id}
+                            onClick={() => handleCheckIn(a)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-60 disabled:cursor-not-allowed text-white text-[11px] font-medium"
                           >
-                            Check In
+                            {actionRow?.id === a._id && actionRow.type === 'check_in' && (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            )}
+                            {actionRow?.id === a._id && actionRow.type === 'check_in' ? 'Checking In...' : 'Check In'}
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleCancelAppointment(a._id)}
-                            className="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 text-[11px] font-medium"
+                            disabled={actionRow?.id === a._id}
+                            onClick={() => handleCancelAppointment(a)}
+                            className="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 disabled:opacity-60 disabled:cursor-not-allowed text-[11px] font-medium"
                           >
-                            Cancel
+                            {actionRow?.id === a._id && actionRow.type === 'cancel' ? 'Cancelling...' : 'Cancel'}
                           </button>
                         </>
                       )}
