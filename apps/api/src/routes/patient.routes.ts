@@ -255,3 +255,59 @@ patientRouter.patch(
     res.json({ data: patient });
   })
 );
+
+import { buildMedicalTimeline } from '../utils/patientPortalMetrics.js';
+
+patientRouter.get(
+  '/my-records',
+  authenticate,
+  requireRoles('PATIENT'),
+  asyncHandler(async (req, res) => {
+    if (!req.user?.patientId) {
+      throw new ApiError(403, 'FORBIDDEN', 'Patient identity not linked');
+    }
+
+    const [patient, consultations, labOrders, prescriptions] = await Promise.all([
+      Patient.findById(req.user.patientId).lean(),
+      Consultation.find({ patientId: req.user.patientId })
+        .populate('doctorId', 'fullName specialization')
+        .sort({ createdAt: -1 })
+        .lean(),
+      LabOrder.find({ patientId: req.user.patientId }).sort({ createdAt: -1 }).lean(),
+      Prescription.find({ patientId: req.user.patientId }).sort({ createdAt: -1 }).lean(),
+    ]);
+
+    if (!patient) throw new ApiError(404, 'PATIENT_NOT_FOUND', 'Patient not found');
+
+    const timeline = buildMedicalTimeline(
+      consultations.map((c) => ({
+        _id: String(c._id),
+        diagnosis: (c as unknown as { diagnosis?: string }).diagnosis,
+        notes: (c as unknown as { notes?: string }).notes,
+        createdAt: (c as unknown as { createdAt?: Date }).createdAt ?? new Date(),
+      })),
+      labOrders.map((l) => ({
+        _id: String(l._id),
+        testName: l.testName,
+        sampleStatus: l.sampleStatus,
+        createdAt: (l as unknown as { createdAt?: Date }).createdAt ?? new Date(),
+      })),
+      prescriptions.map((p) => ({
+        _id: String(p._id),
+        rxNumber: p.rxNumber,
+        status: p.status,
+        createdAt: (p as unknown as { createdAt?: Date }).createdAt ?? new Date(),
+      }))
+    );
+
+    res.json({
+      data: {
+        patient,
+        consultations,
+        labOrders,
+        prescriptions,
+        timeline,
+      },
+    });
+  })
+);

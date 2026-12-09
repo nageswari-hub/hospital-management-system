@@ -39,11 +39,9 @@ export function computePatientPortalSummary(
 ) {
   const upcomingAppointments = data.appointments.filter(
     (appointment) =>
-      (
-        appointment.status === 'SCHEDULED' ||
+      (appointment.status === 'SCHEDULED' ||
         appointment.status === 'CHECKED_IN' ||
-        appointment.status === 'IN_CONSULTATION'
-      ) &&
+        appointment.status === 'IN_CONSULTATION') &&
       new Date(appointment.scheduledAt) >= new Date(now.getTime() - 86400_000)
   );
 
@@ -134,6 +132,69 @@ export function computePatientPortalSummary(
     upcomingAppointments,
     activities: activities.slice(0, 8),
   };
+}
+
+export function buildMedicalTimeline(
+  consultations: Array<{
+    _id: string;
+    diagnosis?: string;
+    notes?: string;
+    createdAt: string | Date;
+  }>,
+  labOrders: Array<{
+    _id: string;
+    testName: string;
+    sampleStatus: string;
+    createdAt: string | Date;
+  }>,
+  prescriptions: Array<{
+    _id: string;
+    rxNumber: string;
+    status: string;
+    createdAt: string | Date;
+  }>
+) {
+  const events: Array<{
+    id: string;
+    type: 'CONSULTATION' | 'LAB' | 'PRESCRIPTION';
+    title: string;
+    detail: string;
+    date: string;
+  }> = [];
+
+  for (const consultation of consultations) {
+    events.push({
+      id: `con-${consultation._id}`,
+      type: 'CONSULTATION',
+      title: consultation.diagnosis || 'Clinical Consultation',
+      detail: consultation.notes || 'Consultation recorded',
+      date: new Date(consultation.createdAt).toISOString(),
+    });
+  }
+
+  for (const labOrder of labOrders) {
+    events.push({
+      id: `lab-${labOrder._id}`,
+      type: 'LAB',
+      title: `Lab: ${labOrder.testName}`,
+      detail: `Status: ${labOrder.sampleStatus}`,
+      date: new Date(labOrder.createdAt).toISOString(),
+    });
+  }
+
+  for (const prescription of prescriptions) {
+    events.push({
+      id: `rx-${prescription._id}`,
+      type: 'PRESCRIPTION',
+      title: `Prescription ${prescription.rxNumber}`,
+      detail: `Status: ${prescription.status}`,
+      date: new Date(prescription.createdAt).toISOString(),
+    });
+  }
+
+  return events.sort(
+    (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+  );
 }
 
 export function computeQueuePosition(
