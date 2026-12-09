@@ -202,7 +202,7 @@ export interface InvoiceRecord {
   discountMinor: number;
   totalMinor: number;
   paidMinor: number;
-  status: 'UNPAID' | 'PARTIAL' | 'PAID' | 'REFUNDED';
+  status: 'DRAFT' | 'UNPAID' | 'PARTIAL' | 'PAID' | 'REFUNDED' | 'CANCELLED';
   payments: Array<{
     method: string;
     amountMinor: number;

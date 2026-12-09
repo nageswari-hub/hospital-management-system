@@ -5,7 +5,7 @@ export interface BillingInvoiceInput {
   departmentName: string;
   totalMinor: number;
   paidMinor: number;
-  status: 'UNPAID' | 'PARTIAL' | 'PAID' | 'REFUNDED';
+  status: 'DRAFT' | 'UNPAID' | 'PARTIAL' | 'PAID' | 'REFUNDED' | 'CANCELLED';
   dueDate: Date | string;
   createdAt: Date | string;
   payments: Array<{
@@ -280,4 +280,31 @@ export function filterAndPaginateTransactions(
     limit,
     totalPages,
   };
+}
+
+export function isInvoiceOverdue(
+  status: string,
+  dueDate: Date | string,
+  totalMinor: number,
+  paidMinor: number,
+  now: Date = new Date()
+): boolean {
+  if (status === 'PAID' || status === 'REFUNDED' || status === 'CANCELLED' || status === 'DRAFT') {
+    return false;
+  }
+  const balance = Math.max(0, totalMinor - paidMinor);
+  return balance > 0 && toDate(dueDate) < startOfDayUTC(now);
+}
+
+const VALID_TRANSITIONS: Record<string, string[]> = {
+  DRAFT: ['UNPAID', 'CANCELLED'],
+  UNPAID: ['PARTIAL', 'PAID', 'CANCELLED'],
+  PARTIAL: ['PAID'],
+  PAID: ['REFUNDED'],
+  REFUNDED: [],
+  CANCELLED: [],
+};
+
+export function canTransitionInvoiceStatus(from: string, to: string): boolean {
+  return (VALID_TRANSITIONS[from] ?? []).includes(to);
 }

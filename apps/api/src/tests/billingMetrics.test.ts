@@ -131,3 +131,44 @@ test('filterAndPaginateTransactions filters by search, method, and status', () =
   assert.equal(refundedOnly.total, 1);
   assert.equal(refundedOnly.items[0].transactionId, 'TXN-1004');
 });
+
+import { canTransitionInvoiceStatus, isInvoiceOverdue } from '../utils/billingMetrics.js';
+import { generateInvoicePdfBuffer } from '../utils/invoicePdf.js';
+
+test('canTransitionInvoiceStatus enforces valid lifecycle transitions', () => {
+  assert.equal(canTransitionInvoiceStatus('DRAFT', 'UNPAID'), true);
+  assert.equal(canTransitionInvoiceStatus('DRAFT', 'CANCELLED'), true);
+  assert.equal(canTransitionInvoiceStatus('UNPAID', 'PAID'), true);
+  assert.equal(canTransitionInvoiceStatus('PAID', 'CANCELLED'), false);
+  assert.equal(canTransitionInvoiceStatus('CANCELLED', 'UNPAID'), false);
+});
+
+test('isInvoiceOverdue detects past-due unpaid/partial invoices', () => {
+  const now = new Date('2026-12-09T10:00:00.000Z');
+  assert.equal(isInvoiceOverdue('UNPAID', '2026-12-01T00:00:00.000Z', 100000, 0, now), true);
+  assert.equal(isInvoiceOverdue('PAID', '2026-12-01T00:00:00.000Z', 100000, 100000, now), false);
+  assert.equal(isInvoiceOverdue('DRAFT', '2026-12-01T00:00:00.000Z', 100000, 0, now), false);
+});
+
+test('generateInvoicePdfBuffer produces a valid PDF 1.4 document', () => {
+  const buf = generateInvoicePdfBuffer({
+    invoiceNumber: 'INV-05001',
+    status: 'UNPAID',
+    departmentName: 'Cardiology',
+    invoiceDate: '2026-12-09T08:00:00.000Z',
+    dueDate: '2026-12-16T08:00:00.000Z',
+    patientName: 'Aarav Sharma',
+    patientMrn: 'MRN-1001',
+    items: [{ category: 'CONSULTATION', description: 'OPD Visit', qty: 1, unitPriceMinor: 100000, totalMinor: 100000 }],
+    subtotalMinor: 100000,
+    discountMinor: 0,
+    taxMinor: 5000,
+    totalMinor: 105000,
+    paidMinor: 0,
+  });
+
+  const text = buf.toString('utf8');
+  assert.equal(text.startsWith('%PDF-1.4'), true);
+  assert.equal(text.includes('INV-05001'), true);
+  assert.equal(text.includes('%%EOF'), true);
+});

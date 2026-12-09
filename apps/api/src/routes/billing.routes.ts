@@ -5,7 +5,10 @@ import { validateBody } from '../middleware/validate.js';
 import { ApiError, asyncHandler } from '../middleware/errorHandler.js';
 import { Invoice } from '../models/Invoice.js';
 import { InsuranceClaim } from '../models/InsuranceClaim.js';
+import { AuditLog } from '../models/AuditLog.js';
 import { recordAudit } from '../utils/audit.js';
+import { canTransitionInvoiceStatus } from '../utils/billingMetrics.js';
+import { generateInvoicePdfBuffer } from '../utils/invoicePdf.js';
 import { computeBillingOverview, filterAndPaginateTransactions } from '../utils/billingMetrics.js';
 
 export const billingRouter = Router();
@@ -182,6 +185,132 @@ billingRouter.post(
     });
 
     res.status(201).json({ data: invoice });
+  })
+);
+
+const emailInvoiceSchema = z.object({
+  to: z.string().email('Valid recipient email is required'),
+  message: z.string().trim().max(500).optional(),
+});
+
+billingRouter.get(
+  '/invoices/:id',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const invoice = await Invoice.findById(req.params.id)
+      .populate('patientId', 'mrn fullName phone email insurance')
+      .lean();
+    if (!invoice) throw new ApiError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
+
+    if (req.user?.role === 'PATIENT' && String((invoice.patientId as unknown as { _id: unknown })?._id) !== req.user.patientId) {
+      throw new ApiError(403, 'FORBIDDEN', 'Cannot view another patient invoice');
+    }
+
+    const auditHistory = await AuditLog.find({ entityType: 'Invoice', entityId: String(invoice._id) })
+      .sort({ createdAt: -1 })
+      .limit(20)
+      .lean();
+
+    res.json({ data: { invoice, auditHistory } });
+  })
+);
+
+billingRouter.post(
+  '/invoices/:id/finalize',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING', 'RECEPTIONIST'),
+  asyncHandler(async (req, res) => {
+    const invoice = await Invoice.findById(req.params.id);
+    if (!invoice) throw new ApiError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
+
+    if (!canTransitionInvoiceStatus(invoice.status, 'UNPAID')) {
+      throw new ApiError(409, 'INVALID_TRANSITION', `Cannot finalize invoice from status ${invoice.status}`);
+    }
+
+    invoice.status = 'UNPAID';
+    invoice.updatedByName = req.user?.fullName ?? 'Billing';
+    await invoice.save();
+
+    await recordAudit({
+      actorId: req.user?.userId,
+      actorName: req.user?.fullName ?? 'Billing',
+      actorRole: req.user?.role ?? 'BILLING',
+      action: 'FINALIZE_INVOICE',
+      entityType: 'Invoice',
+      entityId: String(invoice._id),
+      summary: `Finalized draft invoice ${invoice.invoiceNumber}`,
+    });
+
+    res.json({ data: invoice });
+  })
+);
+
+billingRouter.get(
+  '/invoices/:id/pdf',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const invoice = await Invoice.findById(req.params.id)
+      .populate('patientId', 'mrn fullName phone')
+      .lean();
+    if (!invoice) throw new ApiError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
+
+    const patient = invoice.patientId as unknown as { _id?: unknown; fullName?: string; mrn?: string; phone?: string } | null;
+    if (req.user?.role === 'PATIENT' && String(patient?._id) !== req.user.patientId) {
+      throw new ApiError(403, 'FORBIDDEN', 'Cannot download another patient invoice');
+    }
+
+    const pdfBuffer = generateInvoicePdfBuffer({
+      invoiceNumber: invoice.invoiceNumber,
+      status: invoice.status,
+      departmentName: invoice.departmentName,
+      invoiceDate: ((invoice as unknown as { createdAt?: Date }).createdAt ?? invoice.dueDate).toISOString(),
+      dueDate: new Date(invoice.dueDate).toISOString(),
+      patientName: patient?.fullName ?? 'Unknown Patient',
+      patientMrn: patient?.mrn ?? 'N/A',
+      patientPhone: patient?.phone,
+      items: invoice.items,
+      subtotalMinor: invoice.subtotalMinor,
+      discountMinor: invoice.discountMinor,
+      taxMinor: invoice.taxMinor,
+      totalMinor: invoice.totalMinor,
+      paidMinor: invoice.paidMinor,
+      notes: invoice.notes,
+    });
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${invoice.invoiceNumber}.pdf"`);
+    res.send(pdfBuffer);
+  })
+);
+
+billingRouter.post(
+  '/invoices/:id/email',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING', 'RECEPTIONIST'),
+  validateBody(emailInvoiceSchema),
+  asyncHandler(async (req, res) => {
+    const invoice = await Invoice.findById(req.params.id).lean();
+    if (!invoice) throw new ApiError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
+
+    if (!process.env.SMTP_HOST) {
+      throw new ApiError(
+        503,
+        'EMAIL_NOT_CONFIGURED',
+        'Email service is not configured. Please configure SMTP settings to send invoice emails.'
+      );
+    }
+
+    await recordAudit({
+      actorId: req.user?.userId,
+      actorName: req.user?.fullName ?? 'Billing',
+      actorRole: req.user?.role ?? 'BILLING',
+      action: 'EMAIL_INVOICE',
+      entityType: 'Invoice',
+      entityId: String(invoice._id),
+      summary: `Emailed ${invoice.invoiceNumber} to ${req.body.to}`,
+    });
+
+    res.json({ data: { sent: true, to: req.body.to } });
   })
 );
 

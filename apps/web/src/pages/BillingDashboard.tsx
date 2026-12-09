@@ -18,6 +18,7 @@ import { KpiCard } from '../components/KpiCard';
 import { BarChartCard, DonutChartCard } from '../components/Charts';
 import { StatusBadge } from '../components/StatusBadge';
 import { Modal } from '../components/Modal';
+import { InvoiceManagementPanel } from '../components/InvoiceManagementPanel';
 import { apiRequest, formatDate, formatDateTime, formatINR } from '../lib/api';
 import type {
   BillingOverviewData,
@@ -44,6 +45,7 @@ export function BillingDashboard() {
   const [txStatus, setTxStatus] = useState('ALL');
   const [txPage, setTxPage] = useState(1);
 
+  const [activeTab, setActiveTab] = useState<'overview' | 'invoices'>('overview');
   const [payInvoice, setPayInvoice] = useState<InvoiceRecord | null>(null);
   const [payForm, setPayForm] = useState({ method: 'UPI', amountRupees: 0 });
   const [newInvModal, setNewInvModal] = useState(false);
@@ -177,6 +179,43 @@ export function BillingDashboard() {
       subtitle="Real-time hospital revenue analytics, payment ledger, and TPA insurance claims overview"
       dbStatus={overview?.dbStatus}
     >
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab('overview')}
+          className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors ${
+            activeTab === 'overview'
+              ? 'bg-purple-600 text-white shadow-xs'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          Dashboard Overview
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('invoices')}
+          className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors ${
+            activeTab === 'invoices'
+              ? 'bg-purple-600 text-white shadow-xs'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          Invoice Management
+        </button>
+      </div>
+
+      {activeTab === 'invoices' ? (
+        <InvoiceManagementPanel
+          invoices={invoices}
+          onRefresh={load}
+          onCollectPayment={(inv) => {
+            const dueMinor = Math.max(0, inv.totalMinor - inv.paidMinor);
+            setPayInvoice(inv);
+            setPayForm({ method: 'UPI', amountRupees: Math.round(dueMinor / 100) });
+          }}
+        />
+      ) : (
+        <>
       {error && (
         <div
           role="alert"
@@ -594,6 +633,9 @@ export function BillingDashboard() {
           </div>
         )}
       </div>
+
+        </>
+      )}
 
       {/* Collect Payment Modal */}
       <Modal open={!!payInvoice} title={`Record Payment — ${payInvoice?.invoiceNumber ?? ''}`} onClose={() => setPayInvoice(null)}>
