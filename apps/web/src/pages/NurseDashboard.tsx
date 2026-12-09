@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Activity, BedDouble, HeartPulse, LogOut, Plus } from 'lucide-react';
+import { Activity, BedDouble, CheckCircle2, HeartPulse, Loader2, LogOut, Plus } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { KpiCard } from '../components/KpiCard';
 import { StatusBadge } from '../components/StatusBadge';
@@ -14,6 +14,10 @@ export function NurseDashboard() {
   const [vitals, setVitals] = useState<VitalRecordItem[]>([]);
   const [admitBed, setAdmitBed] = useState<WardBedRecord | null>(null);
   const [selectedPatientId, setSelectedPatientId] = useState('');
+  const [dischargeBed, setDischargeBed] = useState<WardBedRecord | null>(null);
+  const [dischargingBedId, setDischargingBedId] = useState<string | null>(null);
+  const [dischargeError, setDischargeError] = useState('');
+  const [banner, setBanner] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [vitalModal, setVitalModal] = useState(false);
   const [vitalForm, setVitalForm] = useState({
     patientId: '',
@@ -58,9 +62,29 @@ export function NurseDashboard() {
     await load();
   }
 
-  async function handleDischarge(bedId: string) {
-    await apiRequest(`/wards/beds/${bedId}/discharge`, { method: 'POST' });
-    await load();
+  async function handleDischarge(bed: WardBedRecord) {
+    if (dischargingBedId) return;
+    setDischargeError('');
+    setBanner(null);
+    setDischargingBedId(bed._id);
+    try {
+      await apiRequest(`/wards/beds/${bed._id}/discharge`, { method: 'POST' });
+      const patientLabel = bed.currentPatientId?.fullName
+        ? `${bed.currentPatientId.fullName} (${bed.currentPatientId.mrn})`
+        : 'patient';
+      setDischargeBed(null);
+      await load();
+      setBanner({
+        type: 'success',
+        message: `Discharged ${patientLabel} from ${bed.bedCode} — bed is now AVAILABLE.`,
+      });
+    } catch (err) {
+      const message = (err as Error).message || 'Failed to discharge bed.';
+      setDischargeError(message);
+      setBanner({ type: 'error', message });
+    } finally {
+      setDischargingBedId(null);
+    }
   }
 
   async function handleRecordVitals(e: FormEvent) {
@@ -81,8 +105,8 @@ export function NurseDashboard() {
     await load();
   }
 
-  const occupied = beds.filter((b) => b.status === 'OCCUPIED').length;
-  const available = beds.filter((b) => b.status === 'AVAILABLE').length;
+  const occupied = beds.filter((b) => String(b.status).toUpperCase() === 'OCCUPIED').length;
+  const available = beds.filter((b) => String(b.status).toUpperCase() === 'AVAILABLE').length;
 
   return (
     <AppShell
@@ -90,6 +114,23 @@ export function NurseDashboard() {
       subtitle="Visual inpatient bed matrix, atomic admit/discharge transactions & vital signs monitoring"
       dbStatus={overview?.dbStatus}
     >
+      {banner && (
+        <div
+          className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+            banner.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-rose-50 border-rose-200 text-rose-700'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {banner.type === 'success' && <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />}
+            <span>{banner.message}</span>
+          </div>
+          <button type="button" onClick={() => setBanner(null)} className="font-semibold underline shrink-0">
+            Dismiss
+          </button>
+        </div>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <KpiCard title="Occupied Beds" value={`${occupied} / ${beds.length}`} icon={BedDouble} tone="rose" />
         <KpiCard title="Available Beds" value={available} icon={Activity} tone="teal" />
@@ -150,7 +191,7 @@ export function NurseDashboard() {
               </div>
 
               <div className="mt-3 pt-2">
-                {bed.status === 'AVAILABLE' && (
+                {String(bed.status).toUpperCase() === 'AVAILABLE' && (
                   <button
                     type="button"
                     onClick={() => setAdmitBed(bed)}
@@ -159,13 +200,22 @@ export function NurseDashboard() {
                     Admit Patient
                   </button>
                 )}
-                {bed.status === 'OCCUPIED' && (
+                {String(bed.status).toUpperCase() === 'OCCUPIED' && (
                   <button
                     type="button"
-                    onClick={() => handleDischarge(bed._id)}
-                    className="w-full py-1.5 rounded-lg border border-rose-300 text-rose-700 hover:bg-rose-100 text-xs font-semibold inline-flex items-center justify-center gap-1"
+                    disabled={dischargingBedId === bed._id}
+                    onClick={() => {
+                      setDischargeError('');
+                      setDischargeBed(bed);
+                    }}
+                    className="w-full py-1.5 rounded-lg border border-rose-300 text-rose-700 hover:bg-rose-100 disabled:opacity-60 disabled:cursor-not-allowed text-xs font-semibold inline-flex items-center justify-center gap-1"
                   >
-                    <LogOut className="w-3.5 h-3.5" /> Discharge Bed
+                    {dischargingBedId === bed._id ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <LogOut className="w-3.5 h-3.5" />
+                    )}
+                    {dischargingBedId === bed._id ? 'Discharging...' : 'Discharge Bed'}
                   </button>
                 )}
               </div>
@@ -233,6 +283,85 @@ export function NurseDashboard() {
             Confirm Admission (Atomic Transaction)
           </button>
         </form>
+      </Modal>
+
+      {/* Discharge Confirmation Modal */}
+      <Modal
+        open={!!dischargeBed}
+        title={dischargeBed ? `Confirm Discharge — ${dischargeBed.bedCode}` : 'Confirm Discharge'}
+        onClose={() => {
+          if (dischargingBedId) return;
+          setDischargeError('');
+          setDischargeBed(null);
+        }}
+      >
+        {dischargeBed && (
+          <div className="space-y-4">
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Bed</span>
+                <span className="font-mono font-bold text-slate-900">
+                  {dischargeBed.bedCode} ({dischargeBed.wardType})
+                </span>
+              </div>
+              {dischargeBed.currentPatientId ? (
+                <>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500">Patient</span>
+                    <span className="font-semibold text-slate-900">
+                      {dischargeBed.currentPatientId.fullName}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500">MRN</span>
+                    <span className="font-mono text-slate-700">{dischargeBed.currentPatientId.mrn}</span>
+                  </div>
+                </>
+              ) : (
+                <div className="text-slate-600">No linked patient record; bed will be freed.</div>
+              )}
+            </div>
+
+            {dischargeError && (
+              <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+                {dischargeError}
+              </div>
+            )}
+
+            <p className="text-xs text-slate-600">
+              This will discharge the patient, mark their care status as discharged, and set{' '}
+              <span className="font-mono font-semibold">{dischargeBed.bedCode}</span> back to{' '}
+              <span className="font-semibold text-emerald-700">AVAILABLE</span>.
+            </p>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={dischargingBedId === dischargeBed._id}
+                onClick={() => {
+                  setDischargeError('');
+                  setDischargeBed(null);
+                }}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-60 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={dischargingBedId === dischargeBed._id}
+                onClick={() => handleDischarge(dischargeBed)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 disabled:cursor-not-allowed text-white text-xs font-semibold"
+              >
+                {dischargingBedId === dischargeBed._id ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <LogOut className="w-3.5 h-3.5" />
+                )}
+                {dischargingBedId === dischargeBed._id ? 'Discharging...' : 'Confirm Discharge'}
+              </button>
+            </div>
+          </div>
+        )}
       </Modal>
 
       {/* Record Vitals Modal */}
