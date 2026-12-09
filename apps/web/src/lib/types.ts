@@ -211,6 +211,11 @@ export interface InvoiceRecord {
     recordedByName: string;
   }>;
   dueDate: string;
+  notes?: string;
+  cancelledReason?: string;
+  cancelledByName?: string;
+  cancelledAt?: string;
+  updatedByName?: string;
   createdAt: string;
 }
 
