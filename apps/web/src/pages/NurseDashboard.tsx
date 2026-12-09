@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Activity, BedDouble, HeartPulse, LogOut, Plus } from 'lucide-react';
+import { Activity, BedDouble, Gauge, HeartPulse, LogOut, Plus } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { KpiCard } from '../components/KpiCard';
 import { StatusBadge } from '../components/StatusBadge';
@@ -12,6 +12,8 @@ export function NurseDashboard() {
   const [beds, setBeds] = useState<WardBedRecord[]>([]);
   const [patients, setPatients] = useState<PatientRecord[]>([]);
   const [vitals, setVitals] = useState<VitalRecordItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [admitBed, setAdmitBed] = useState<WardBedRecord | null>(null);
   const [selectedPatientId, setSelectedPatientId] = useState('');
   const [vitalModal, setVitalModal] = useState(false);
@@ -27,62 +29,100 @@ export function NurseDashboard() {
   });
 
   async function load() {
-    const [ov, b, pts, v] = await Promise.all([
-      apiRequest<DashboardOverview>('/dashboard/overview'),
-      apiRequest<WardBedRecord[]>('/wards/beds'),
-      apiRequest<PatientRecord[]>('/patients'),
-      apiRequest<VitalRecordItem[]>('/wards/vitals'),
-    ]);
-    setOverview(ov);
-    setBeds(b);
-    setPatients(pts);
-    setVitals(v);
-    if (pts.length > 0) {
-      setSelectedPatientId((prev) => prev || pts[0]._id);
-      setVitalForm((prev) => ({ ...prev, patientId: prev.patientId || pts[0]._id }));
+    try {
+      const [ov, b, pts, v] = await Promise.all([
+        apiRequest<DashboardOverview>('/dashboard/overview'),
+        apiRequest<WardBedRecord[]>('/wards/beds'),
+        apiRequest<PatientRecord[]>('/patients'),
+        apiRequest<VitalRecordItem[]>('/wards/vitals'),
+      ]);
+      setOverview(ov);
+      setBeds(b);
+      setPatients(pts);
+      setVitals(v);
+      if (pts.length > 0) {
+        setSelectedPatientId((prev) => prev || pts[0]._id);
+        setVitalForm((prev) => ({ ...prev, patientId: prev.patientId || pts[0]._id }));
+      }
+    } finally {
+      setLoading(false);
     }
   }
 
   useEffect(() => {
-    load().catch(console.error);
+    load().catch((err) => setError((err as Error).message));
   }, []);
 
   async function handleAdmit(e: FormEvent) {
     e.preventDefault();
     if (!admitBed) return;
-    await apiRequest(`/wards/beds/${admitBed._id}/admit`, {
-      method: 'POST',
-      body: JSON.stringify({ patientId: selectedPatientId }),
-    });
-    setAdmitBed(null);
-    await load();
+    setError('');
+    try {
+      await apiRequest(`/wards/beds/${admitBed._id}/admit`, {
+        method: 'POST',
+        body: JSON.stringify({ patientId: selectedPatientId }),
+      });
+      setAdmitBed(null);
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
   }
 
   async function handleDischarge(bedId: string) {
-    await apiRequest(`/wards/beds/${bedId}/discharge`, { method: 'POST' });
-    await load();
+    setError('');
+    try {
+      await apiRequest(`/wards/beds/${bedId}/discharge`, { method: 'POST' });
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
   }
 
   async function handleRecordVitals(e: FormEvent) {
     e.preventDefault();
-    await apiRequest('/wards/vitals', {
-      method: 'POST',
-      body: JSON.stringify({
-        ...vitalForm,
-        bpSystolic: Number(vitalForm.bpSystolic),
-        bpDiastolic: Number(vitalForm.bpDiastolic),
-        heartRate: Number(vitalForm.heartRate),
-        spo2: Number(vitalForm.spo2),
-        temperatureC: Number(vitalForm.temperatureC),
-        respiratoryRate: Number(vitalForm.respiratoryRate),
-      }),
-    });
-    setVitalModal(false);
-    await load();
+    setError('');
+    try {
+      await apiRequest('/wards/vitals', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...vitalForm,
+          bpSystolic: Number(vitalForm.bpSystolic),
+          bpDiastolic: Number(vitalForm.bpDiastolic),
+          heartRate: Number(vitalForm.heartRate),
+          spo2: Number(vitalForm.spo2),
+          temperatureC: Number(vitalForm.temperatureC),
+          respiratoryRate: Number(vitalForm.respiratoryRate),
+        }),
+      });
+      setVitalModal(false);
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
   }
 
-  const occupied = beds.filter((b) => b.status === 'OCCUPIED').length;
-  const available = beds.filter((b) => b.status === 'AVAILABLE').length;
+  const totalBeds = beds.length;
+  const occupied = beds.filter((b) => String(b.status).toUpperCase() === 'OCCUPIED').length;
+  const available = beds.filter((b) => String(b.status).toUpperCase() === 'AVAILABLE').length;
+  const occupancyPct = totalBeds > 0 ? Math.round((occupied / totalBeds) * 100) : 0;
+
+  const wardBreakdown = Array.from(
+    beds.reduce((acc, bed) => {
+      const key = String(bed.wardType || 'GENERAL').toUpperCase();
+      const entry = acc.get(key) ?? { total: 0, occupied: 0, available: 0 };
+      entry.total += 1;
+      const status = String(bed.status).toUpperCase();
+      if (status === 'OCCUPIED') entry.occupied += 1;
+      if (status === 'AVAILABLE') entry.available += 1;
+      acc.set(key, entry);
+      return acc;
+    }, new Map<string, { total: number; occupied: number; available: number }>())
+  ).map(([wardType, stats]) => ({
+    wardType,
+    ...stats,
+    pct: stats.total > 0 ? Math.round((stats.occupied / stats.total) * 100) : 0,
+  }));
 
   return (
     <AppShell
@@ -90,10 +130,107 @@ export function NurseDashboard() {
       subtitle="Visual inpatient bed matrix, atomic admit/discharge transactions & vital signs monitoring"
       dbStatus={overview?.dbStatus}
     >
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <KpiCard title="Occupied Beds" value={`${occupied} / ${beds.length}`} icon={BedDouble} tone="rose" />
-        <KpiCard title="Available Beds" value={available} icon={Activity} tone="teal" />
-        <KpiCard title="Vitals Recorded" value={vitals.length} icon={HeartPulse} tone="indigo" />
+      {error && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError('')} className="font-semibold underline">Dismiss</button>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" aria-label="Loading nurse KPIs">
+          {[0, 1, 2, 3].map((idx) => (
+            <div key={idx} className="h-24 rounded-xl bg-white border border-slate-200 p-4 animate-pulse">
+              <div className="h-3 w-24 bg-slate-200 rounded mb-3" />
+              <div className="h-6 w-16 bg-slate-200 rounded" />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <KpiCard
+            title="Occupied / Total Beds"
+            value={`${occupied} / ${totalBeds}`}
+            subtitle={`${totalBeds} total ward beds`}
+            icon={BedDouble}
+            tone="rose"
+          />
+          <div className="bg-emerald-50/60 rounded-xl border border-emerald-200 p-4 shadow-xs hover:shadow-sm transition-shadow">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-medium uppercase tracking-wider text-emerald-700">Available Beds</p>
+                <p className="mt-1.5 text-2xl font-bold text-emerald-900">{available}</p>
+                <p className="mt-1 text-xs text-emerald-700">Ready for admission</p>
+              </div>
+              <div className="p-2.5 rounded-lg shrink-0 bg-emerald-600 text-white">
+                <Activity className="w-5 h-5" />
+              </div>
+            </div>
+          </div>
+          <KpiCard
+            title="Ward Occupancy"
+            value={`${occupancyPct}%`}
+            subtitle={`${occupied} of ${totalBeds} beds occupied`}
+            icon={Gauge}
+            tone={occupancyPct >= 85 ? 'rose' : occupancyPct >= 60 ? 'amber' : 'teal'}
+          />
+          <KpiCard
+            title="Vitals Recorded"
+            value={vitals.length}
+            subtitle={`${occupied} active IPD beds monitored`}
+            icon={HeartPulse}
+            tone="indigo"
+          />
+        </div>
+      )}
+
+      {/* Ward Occupancy Summary */}
+      <div className="bg-white rounded-xl border border-slate-200 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-700">
+              Ward Occupancy Summary
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              Live capacity breakdown across hospital wards
+            </p>
+          </div>
+          <span className="text-xs font-semibold text-slate-700">
+            Overall: <span className="font-mono text-teal-700">{occupancyPct}%</span>
+          </span>
+        </div>
+
+        <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden mb-3">
+          <div
+            className={`h-full transition-all duration-300 ${
+              occupancyPct >= 85 ? 'bg-rose-500' : occupancyPct >= 60 ? 'bg-amber-500' : 'bg-emerald-500'
+            }`}
+            style={{ width: `${occupancyPct}%` }}
+          />
+        </div>
+
+        {loading ? (
+          <div className="h-8 rounded-lg bg-slate-100 animate-pulse" />
+        ) : wardBreakdown.length === 0 ? (
+          <p className="text-xs text-slate-500">No ward bed data available.</p>
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+            {wardBreakdown.map((w) => (
+              <div
+                key={w.wardType}
+                className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-semibold text-slate-800">{w.wardType}</span>
+                  <span className="font-mono text-[11px] font-semibold text-slate-600">{w.pct}%</span>
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  {w.occupied}/{w.total} occupied • <span className="text-emerald-700 font-medium">{w.available} free</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Ward Bed Grid */}

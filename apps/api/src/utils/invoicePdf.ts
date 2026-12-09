@@ -22,8 +22,41 @@ export interface InvoicePdfInput {
   notes?: string;
 }
 
+export interface PaymentReceiptPdfInput {
+  receiptNumber: string;
+  referenceId: string;
+  invoiceNumber: string;
+  patientName: string;
+  patientMrn: string;
+  method: string;
+  amountMinor: number;
+  paidAt: string;
+  recordedByName: string;
+  notes?: string;
+}
+
+export interface PrescriptionPdfInput {
+  rxNumber: string;
+  patientName: string;
+  patientMrn: string;
+  doctorName: string;
+  status: string;
+  issuedDate: string;
+  items: Array<{
+    medicineName: string;
+    dosage: string;
+    frequency: string;
+    durationDays: number;
+    quantity: number;
+    instructions?: string;
+  }>;
+}
+
 function escapePdfText(text: string): string {
-  return text.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+  return text
+    .replace(/\\/g, '\\\\')
+    .replace(/\(/g, '\\(')
+    .replace(/\)/g, '\\)');
 }
 
 function formatInrPlain(minor: number): string {
@@ -31,41 +64,9 @@ function formatInrPlain(minor: number): string {
 }
 
 /**
- * Generates a valid, self-contained PDF 1.4 document buffer for a hospital invoice.
+ * Builds a self-contained, single-page PDF 1.4 document from text lines.
  */
-export function generateInvoicePdfBuffer(inv: InvoicePdfInput): Buffer {
-  const lines: string[] = [];
-  lines.push('MedCore Hospital Management System');
-  lines.push('Official Patient Tax Invoice');
-  lines.push('------------------------------------------------------------');
-  lines.push(`Invoice Number : ${inv.invoiceNumber}`);
-  lines.push(`Status         : ${inv.status}`);
-  lines.push(`Department     : ${inv.departmentName}`);
-  lines.push(`Invoice Date   : ${inv.invoiceDate.slice(0, 10)}`);
-  lines.push(`Due Date       : ${inv.dueDate.slice(0, 10)}`);
-  lines.push('------------------------------------------------------------');
-  lines.push(`Patient Name   : ${inv.patientName}`);
-  lines.push(`MRN            : ${inv.patientMrn}`);
-  if (inv.patientPhone) lines.push(`Phone          : ${inv.patientPhone}`);
-  lines.push('------------------------------------------------------------');
-  lines.push('Itemized Charges:');
-  for (const item of inv.items) {
-    lines.push(
-      `  - [${item.category}] ${item.description} | Qty: ${item.qty} x ${formatInrPlain(item.unitPriceMinor)} = ${formatInrPlain(item.totalMinor)}`
-    );
-  }
-  lines.push('------------------------------------------------------------');
-  lines.push(`Subtotal       : ${formatInrPlain(inv.subtotalMinor)}`);
-  lines.push(`Discount       : -${formatInrPlain(inv.discountMinor)}`);
-  lines.push(`Tax            : ${formatInrPlain(inv.taxMinor)}`);
-  lines.push(`Total Payable  : ${formatInrPlain(inv.totalMinor)}`);
-  lines.push(`Amount Paid    : ${formatInrPlain(inv.paidMinor)}`);
-  lines.push(`Balance Due    : ${formatInrPlain(Math.max(0, inv.totalMinor - inv.paidMinor))}`);
-  if (inv.notes) {
-    lines.push('------------------------------------------------------------');
-    lines.push(`Notes: ${inv.notes}`);
-  }
-
+function generatePdfBuffer(lines: string[]): Buffer {
   const textOps = lines
     .map((line, idx) => {
       const y = 760 - idx * 16;
@@ -83,18 +84,146 @@ export function generateInvoicePdfBuffer(inv: InvoicePdfInput): Buffer {
 
   let pdf = '%PDF-1.4\n';
   const offsets: number[] = [0];
-  for (const obj of objects) {
+
+  for (const object of objects) {
     offsets.push(Buffer.byteLength(pdf, 'utf8'));
-    pdf += obj;
+    pdf += object;
   }
 
   const xrefOffset = Buffer.byteLength(pdf, 'utf8');
   pdf += `xref\n0 ${objects.length + 1}\n`;
   pdf += '0000000000 65535 f \n';
+
   for (let i = 1; i <= objects.length; i++) {
     pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
   }
-  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\n`;
+  pdf += `startxref\n${xrefOffset}\n%%EOF`;
 
   return Buffer.from(pdf, 'utf8');
+}
+
+/**
+ * Generates a PDF invoice for a hospital patient.
+ */
+export function generateInvoicePdfBuffer(inv: InvoicePdfInput): Buffer {
+  const lines: string[] = [
+    'MedCore Hospital Management System',
+    'Official Patient Tax Invoice',
+    '------------------------------------------------------------',
+    `Invoice Number : ${inv.invoiceNumber}`,
+    `Status         : ${inv.status}`,
+    `Department     : ${inv.departmentName}`,
+    `Invoice Date   : ${inv.invoiceDate.slice(0, 10)}`,
+    `Due Date       : ${inv.dueDate.slice(0, 10)}`,
+    '------------------------------------------------------------',
+    `Patient Name   : ${inv.patientName}`,
+    `MRN            : ${inv.patientMrn}`,
+  ];
+
+  if (inv.patientPhone) {
+    lines.push(`Phone          : ${inv.patientPhone}`);
+  }
+
+  lines.push(
+    '------------------------------------------------------------',
+    'Itemized Charges:'
+  );
+
+  for (const item of inv.items) {
+    lines.push(
+      `  - [${item.category}] ${item.description} | Qty: ${item.qty} x ${formatInrPlain(item.unitPriceMinor)} = ${formatInrPlain(item.totalMinor)}`
+    );
+  }
+
+  lines.push(
+    '------------------------------------------------------------',
+    `Subtotal       : ${formatInrPlain(inv.subtotalMinor)}`,
+    `Discount       : -${formatInrPlain(inv.discountMinor)}`,
+    `Tax            : ${formatInrPlain(inv.taxMinor)}`,
+    `Total Payable  : ${formatInrPlain(inv.totalMinor)}`,
+    `Amount Paid    : ${formatInrPlain(inv.paidMinor)}`,
+    `Balance Due    : ${formatInrPlain(Math.max(0, inv.totalMinor - inv.paidMinor))}`
+  );
+
+  if (inv.notes) {
+    lines.push(
+      '------------------------------------------------------------',
+      `Notes: ${inv.notes}`
+    );
+  }
+
+  return generatePdfBuffer(lines);
+}
+
+/**
+ * Generates a PDF receipt for a recorded invoice payment.
+ */
+export function generateReceiptPdfBuffer(
+  rcp: PaymentReceiptPdfInput
+): Buffer {
+  const lines: string[] = [
+    'MedCore Hospital Management System',
+    'Official Payment Receipt',
+    '------------------------------------------------------------',
+    `Receipt Number : ${rcp.receiptNumber}`,
+    `Transaction ID : ${rcp.referenceId}`,
+    `Invoice Number : ${rcp.invoiceNumber}`,
+    `Payment Date   : ${rcp.paidAt.slice(0, 19).replace('T', ' ')}`,
+    '------------------------------------------------------------',
+    `Patient Name   : ${rcp.patientName}`,
+    `MRN            : ${rcp.patientMrn}`,
+    '------------------------------------------------------------',
+    `Payment Method : ${rcp.method.replace(/_/g, ' ')}`,
+    `Amount Paid    : ${formatInrPlain(rcp.amountMinor)}`,
+    `Received By    : ${rcp.recordedByName}`,
+  ];
+
+  if (rcp.notes) {
+    lines.push(`Notes          : ${rcp.notes}`);
+  }
+
+  lines.push(
+    '------------------------------------------------------------',
+    'Thank you for your payment.'
+  );
+
+  return generatePdfBuffer(lines);
+}
+
+/**
+ * Generates a PDF prescription for a patient.
+ */
+export function generatePrescriptionPdfBuffer(
+  rx: PrescriptionPdfInput
+): Buffer {
+  const lines: string[] = [
+    'MedCore Hospital Management System',
+    'Official Digital Prescription',
+    '------------------------------------------------------------',
+    `Rx Number      : ${rx.rxNumber}`,
+    `Issued Date    : ${rx.issuedDate.slice(0, 10)}`,
+    `Status         : ${rx.status}`,
+    '------------------------------------------------------------',
+    `Patient Name   : ${rx.patientName}`,
+    `MRN            : ${rx.patientMrn}`,
+    `Prescribed By  : Dr. ${rx.doctorName}`,
+    '------------------------------------------------------------',
+    'Medications:',
+  ];
+
+  for (const item of rx.items) {
+    lines.push(
+      `  - ${item.medicineName} | ${item.dosage} | ${item.frequency} | ${item.durationDays}d (Qty: ${item.quantity})`
+    );
+
+    if (item.instructions) {
+      lines.push(`    Note: ${item.instructions}`);
+    }
+  }
+
+  lines.push('------------------------------------------------------------');
+
+  return generatePdfBuffer(lines);
 }
