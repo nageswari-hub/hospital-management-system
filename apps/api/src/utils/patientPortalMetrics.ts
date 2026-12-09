@@ -94,3 +94,41 @@ export function computePatientPortalSummary(data: PortalSummaryInput, now: Date 
     activities: activities.slice(0, 8),
   };
 }
+
+export function buildMedicalTimeline(
+  consultations: Array<{ _id: string; diagnosis?: string; notes?: string; createdAt: string | Date }>,
+  labOrders: Array<{ _id: string; testName: string; sampleStatus: string; createdAt: string | Date }>,
+  prescriptions: Array<{ _id: string; rxNumber: string; status: string; createdAt: string | Date }>
+) {
+  const events: Array<{ id: string; type: 'CONSULTATION' | 'LAB' | 'PRESCRIPTION'; title: string; detail: string; date: string }> = [];
+
+  for (const c of consultations) {
+    events.push({
+      id: `con-${c._id}`,
+      type: 'CONSULTATION',
+      title: c.diagnosis || 'Clinical Consultation',
+      detail: c.notes || 'Consultation recorded',
+      date: new Date(c.createdAt).toISOString(),
+    });
+  }
+  for (const l of labOrders) {
+    events.push({
+      id: `lab-${l._id}`,
+      type: 'LAB',
+      title: `Lab: ${l.testName}`,
+      detail: `Status: ${l.sampleStatus}`,
+      date: new Date(l.createdAt).toISOString(),
+    });
+  }
+  for (const p of prescriptions) {
+    events.push({
+      id: `rx-${p._id}`,
+      type: 'PRESCRIPTION',
+      title: `Prescription ${p.rxNumber}`,
+      detail: `Status: ${p.status}`,
+      date: new Date(p.createdAt).toISOString(),
+    });
+  }
+
+  return events.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+}

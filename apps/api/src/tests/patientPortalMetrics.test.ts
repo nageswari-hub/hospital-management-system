@@ -39,3 +39,18 @@ test('computePatientPortalSummary computes KPIs and chronological activities', (
   assert.equal(res.activities.length, 6);
   assert.equal(res.activities[0].type, 'APPOINTMENT');
 });
+
+import { buildMedicalTimeline } from '../utils/patientPortalMetrics.js';
+
+test('buildMedicalTimeline merges and sorts consultations, labs, and prescriptions', () => {
+  const timeline = buildMedicalTimeline(
+    [{ _id: 'c1', diagnosis: 'Hypertension', notes: 'Monitor BP', createdAt: '2026-12-09T10:00:00.000Z' }],
+    [{ _id: 'l1', testName: 'Lipid Profile', sampleStatus: 'COMPLETED', createdAt: '2026-12-08T10:00:00.000Z' }],
+    [{ _id: 'p1', rxNumber: 'RX-201', status: 'DISPENSED', createdAt: '2026-12-09T11:00:00.000Z' }]
+  );
+
+  assert.equal(timeline.length, 3);
+  assert.equal(timeline[0].type, 'PRESCRIPTION');
+  assert.equal(timeline[1].type, 'CONSULTATION');
+  assert.equal(timeline[2].type, 'LAB');
+});
