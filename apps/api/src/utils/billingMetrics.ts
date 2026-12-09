@@ -18,7 +18,7 @@ export interface BillingInvoiceInput {
 }
 
 export interface BillingClaimInput {
-  status: 'SUBMITTED' | 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED' | 'SETTLED';
+  status: 'DRAFT' | 'SUBMITTED' | 'UNDER_REVIEW' | 'APPROVED' | 'PARTIALLY_APPROVED' | 'REJECTED' | 'SETTLED';
   claimedMinor: number;
   approvedMinor: number;
 }
@@ -279,5 +279,69 @@ export function filterAndPaginateTransactions(
     page,
     limit,
     totalPages,
+  };
+}
+
+const VALID_CLAIM_TRANSITIONS: Record<string, string[]> = {
+  DRAFT: ['SUBMITTED'],
+  SUBMITTED: ['UNDER_REVIEW', 'APPROVED', 'PARTIALLY_APPROVED', 'REJECTED'],
+  UNDER_REVIEW: ['APPROVED', 'PARTIALLY_APPROVED', 'REJECTED'],
+  APPROVED: ['SETTLED'],
+  PARTIALLY_APPROVED: ['SETTLED'],
+  REJECTED: [],
+  SETTLED: [],
+};
+
+export function canTransitionClaimStatus(from: string, to: string): boolean {
+  return (VALID_CLAIM_TRANSITIONS[from] ?? []).includes(to);
+}
+
+const ALLOWED_CLAIM_MIME_TYPES = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/webp']);
+const MAX_CLAIM_DOC_BYTES = 5 * 1024 * 1024;
+
+export function validateClaimDocument(mimeType: string, sizeBytes: number): { valid: boolean; reason?: string } {
+  if (!ALLOWED_CLAIM_MIME_TYPES.has(mimeType)) {
+    return { valid: false, reason: 'Unsupported file type. Allowed: PDF, PNG, JPEG, WEBP' };
+  }
+  if (!Number.isFinite(sizeBytes) || sizeBytes <= 0 || sizeBytes > MAX_CLAIM_DOC_BYTES) {
+    return { valid: false, reason: 'File size must be between 1 byte and 5 MB' };
+  }
+  return { valid: true };
+}
+
+export function computeClaimsDashboardMetrics(
+  claims: Array<{ status: string; claimedMinor: number; approvedMinor: number; settledMinor?: number }>
+) {
+  let draftClaims = 0;
+  let submittedClaims = 0;
+  let underReviewClaims = 0;
+  let approvedClaims = 0;
+  let rejectedClaims = 0;
+  let pendingSettlementMinor = 0;
+  let totalSettledMinor = 0;
+
+  for (const c of claims) {
+    if (c.status === 'DRAFT') draftClaims += 1;
+    else if (c.status === 'SUBMITTED') submittedClaims += 1;
+    else if (c.status === 'UNDER_REVIEW') underReviewClaims += 1;
+    else if (c.status === 'APPROVED' || c.status === 'PARTIALLY_APPROVED') {
+      approvedClaims += 1;
+      pendingSettlementMinor += Math.max(0, c.approvedMinor - (c.settledMinor ?? 0));
+    } else if (c.status === 'REJECTED') rejectedClaims += 1;
+    else if (c.status === 'SETTLED') {
+      approvedClaims += 1;
+      totalSettledMinor += c.settledMinor ?? c.approvedMinor;
+    }
+  }
+
+  return {
+    totalClaims: claims.length,
+    draftClaims,
+    submittedClaims,
+    underReviewClaims,
+    approvedClaims,
+    rejectedClaims,
+    pendingSettlementMinor,
+    totalSettledMinor,
   };
 }

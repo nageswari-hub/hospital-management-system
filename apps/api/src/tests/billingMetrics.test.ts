@@ -131,3 +131,40 @@ test('filterAndPaginateTransactions filters by search, method, and status', () =
   assert.equal(refundedOnly.total, 1);
   assert.equal(refundedOnly.items[0].transactionId, 'TXN-1004');
 });
+
+import {
+  canTransitionClaimStatus,
+  computeClaimsDashboardMetrics,
+  validateClaimDocument,
+} from '../utils/billingMetrics.js';
+
+test('canTransitionClaimStatus enforces valid claim lifecycle transitions', () => {
+  assert.equal(canTransitionClaimStatus('DRAFT', 'SUBMITTED'), true);
+  assert.equal(canTransitionClaimStatus('SUBMITTED', 'PARTIALLY_APPROVED'), true);
+  assert.equal(canTransitionClaimStatus('PARTIALLY_APPROVED', 'SETTLED'), true);
+  assert.equal(canTransitionClaimStatus('SETTLED', 'APPROVED'), false);
+  assert.equal(canTransitionClaimStatus('REJECTED', 'SETTLED'), false);
+});
+
+test('validateClaimDocument enforces allowed MIME types and 5MB limit', () => {
+  assert.equal(validateClaimDocument('application/pdf', 1024).valid, true);
+  assert.equal(validateClaimDocument('image/png', 2 * 1024 * 1024).valid, true);
+  assert.equal(validateClaimDocument('application/x-msdownload', 1024).valid, false);
+  assert.equal(validateClaimDocument('application/pdf', 6 * 1024 * 1024).valid, false);
+});
+
+test('computeClaimsDashboardMetrics aggregates claim counts and settlement amounts', () => {
+  const m = computeClaimsDashboardMetrics([
+    { status: 'DRAFT', claimedMinor: 10000, approvedMinor: 0 },
+    { status: 'SUBMITTED', claimedMinor: 50000, approvedMinor: 0 },
+    { status: 'APPROVED', claimedMinor: 100000, approvedMinor: 80000, settledMinor: 0 },
+    { status: 'SETTLED', claimedMinor: 200000, approvedMinor: 180000, settledMinor: 180000 },
+  ]);
+
+  assert.equal(m.totalClaims, 4);
+  assert.equal(m.draftClaims, 1);
+  assert.equal(m.submittedClaims, 1);
+  assert.equal(m.approvedClaims, 2);
+  assert.equal(m.pendingSettlementMinor, 80000);
+  assert.equal(m.totalSettledMinor, 180000);
+});
