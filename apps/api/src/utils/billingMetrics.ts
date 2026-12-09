@@ -281,3 +281,31 @@ export function filterAndPaginateTransactions(
     totalPages,
   };
 }
+
+export function validatePaymentAmount(remainingMinor: number, amountMinor: number): { valid: boolean; reason?: string } {
+  if (!Number.isFinite(amountMinor) || amountMinor <= 0) {
+    return { valid: false, reason: 'Payment amount must be greater than zero' };
+  }
+  if (remainingMinor <= 0) {
+    return { valid: false, reason: 'Invoice is already settled' };
+  }
+  if (amountMinor > remainingMinor) {
+    return { valid: false, reason: 'Payment amount exceeds remaining invoice balance' };
+  }
+  return { valid: true };
+}
+
+export function validateRefundAmount(
+  paidMinor: number,
+  alreadyRefundedMinor: number,
+  refundMinor: number
+): { valid: boolean; reason?: string } {
+  if (!Number.isFinite(refundMinor) || refundMinor <= 0) {
+    return { valid: false, reason: 'Refund amount must be greater than zero' };
+  }
+  const refundable = Math.max(0, paidMinor - alreadyRefundedMinor);
+  if (refundMinor > refundable) {
+    return { valid: false, reason: 'Refund amount exceeds refundable payment balance' };
+  }
+  return { valid: true };
+}

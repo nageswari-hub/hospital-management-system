@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { generateReceiptPdfBuffer } from '../utils/invoicePdf.js';
+import { validatePaymentAmount, validateRefundAmount } from '../utils/billingMetrics.js';
 import { z } from 'zod';
 import { authenticate, requireRoles } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
@@ -28,9 +30,15 @@ const createInvoiceSchema = z.object({
 });
 
 const paySchema = z.object({
-  method: z.enum(['CASH', 'CARD', 'UPI', 'INSURANCE', 'ONLINE_GATEWAY']),
+  method: z.enum(['CASH', 'CARD', 'DEBIT_CARD', 'CREDIT_CARD', 'UPI', 'INSURANCE', 'ONLINE_GATEWAY']),
   amountMinor: z.number().int().min(1),
-  referenceId: z.string().min(2).optional(),
+  referenceId: z.string().trim().min(2).optional(),
+  notes: z.string().trim().max(300).optional(),
+});
+
+const refundSchema = z.object({
+  amountMinor: z.number().int().min(1),
+  reason: z.string().trim().min(3, 'Refund reason is required').max(300),
 });
 
 const claimStatusSchema = z.object({
@@ -199,19 +207,29 @@ billingRouter.post(
     }
 
     const remaining = Math.max(0, invoice.totalMinor - invoice.paidMinor);
-    if (remaining === 0) {
-      throw new ApiError(409, 'ALREADY_PAID', 'Invoice is already settled');
+    const amountCheck = validatePaymentAmount(remaining, req.body.amountMinor);
+    if (!amountCheck.valid) {
+      throw new ApiError(remaining === 0 ? 409 : 400, remaining === 0 ? 'ALREADY_PAID' : 'INVALID_PAYMENT_AMOUNT', amountCheck.reason ?? 'Invalid payment');
     }
 
-    const appliedMinor = Math.min(remaining, req.body.amountMinor);
     const referenceId = req.body.referenceId || `TXN-${Date.now().toString(36).toUpperCase()}`;
+    const duplicate = invoice.payments.some((p) => p.referenceId === referenceId);
+    if (duplicate) {
+      throw new ApiError(409, 'DUPLICATE_TRANSACTION', `Transaction reference ${referenceId} already exists on this invoice`);
+    }
+
+    const receiptNumber = `RCP-${Date.now().toString(36).toUpperCase()}`;
+    const appliedMinor = req.body.amountMinor;
 
     invoice.payments.push({
       method: req.body.method,
       amountMinor: appliedMinor,
       referenceId,
+      receiptNumber,
+      status: 'SUCCESS',
       paidAt: new Date(),
       recordedByName: req.user?.fullName ?? 'Billing Desk',
+      notes: req.body.notes,
     });
     invoice.paidMinor += appliedMinor;
     invoice.status = invoice.paidMinor >= invoice.totalMinor ? 'PAID' : 'PARTIAL';
@@ -224,7 +242,114 @@ billingRouter.post(
       action: 'RECORD_PAYMENT',
       entityType: 'Invoice',
       entityId: String(invoice._id),
-      summary: `Payment ${referenceId} of INR ${(appliedMinor / 100).toFixed(2)} on ${invoice.invoiceNumber}`,
+      summary: `Payment ${referenceId} (${receiptNumber}) of INR ${(appliedMinor / 100).toFixed(2)} on ${invoice.invoiceNumber}`,
+    });
+
+    res.json({ data: invoice });
+  })
+);
+
+billingRouter.get(
+  '/invoices/:id/payments/:referenceId/receipt/pdf',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const invoice = await Invoice.findById(req.params.id).populate('patientId', 'mrn fullName').lean();
+    if (!invoice) throw new ApiError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
+
+    const patient = invoice.patientId as unknown as { _id?: unknown; fullName?: string; mrn?: string } | null;
+    if (req.user?.role === 'PATIENT' && String(patient?._id) !== req.user.patientId) {
+      throw new ApiError(403, 'FORBIDDEN', 'Cannot download another patient receipt');
+    }
+
+    const payment = invoice.payments.find((p) => p.referenceId === req.params.referenceId);
+    if (!payment) throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Payment transaction not found');
+
+    const pdf = generateReceiptPdfBuffer({
+      receiptNumber: payment.receiptNumber || `RCP-${payment.referenceId}`,
+      referenceId: payment.referenceId,
+      invoiceNumber: invoice.invoiceNumber,
+      patientName: patient?.fullName ?? 'Unknown Patient',
+      patientMrn: patient?.mrn ?? 'N/A',
+      method: payment.method,
+      amountMinor: payment.amountMinor,
+      paidAt: new Date(payment.paidAt).toISOString(),
+      recordedByName: payment.recordedByName,
+      notes: payment.notes,
+    });
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${payment.referenceId}-receipt.pdf"`);
+    res.send(pdf);
+  })
+);
+
+billingRouter.post(
+  '/invoices/:id/payments/:referenceId/refund',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING'),
+  validateBody(refundSchema),
+  asyncHandler(async (req, res) => {
+    const invoice = await Invoice.findById(req.params.id);
+    if (!invoice) throw new ApiError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
+
+    const payment = invoice.payments.find((p) => p.referenceId === req.params.referenceId);
+    if (!payment) throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Payment transaction not found');
+
+    const check = validateRefundAmount(payment.amountMinor, payment.refundedMinor ?? 0, req.body.amountMinor);
+    if (!check.valid) {
+      throw new ApiError(400, 'INVALID_REFUND_AMOUNT', check.reason ?? 'Invalid refund amount');
+    }
+
+    const nextRefunded = (payment.refundedMinor ?? 0) + req.body.amountMinor;
+    payment.refundedMinor = nextRefunded;
+    payment.refundReason = req.body.reason;
+    payment.refundedAt = new Date();
+    payment.refundedByName = req.user?.fullName ?? 'Billing';
+    if (nextRefunded >= payment.amountMinor) {
+      payment.status = 'REFUNDED';
+    }
+
+    invoice.paidMinor = Math.max(0, invoice.paidMinor - req.body.amountMinor);
+    invoice.status = invoice.paidMinor === 0 ? 'REFUNDED' : invoice.paidMinor >= invoice.totalMinor ? 'PAID' : 'PARTIAL';
+    await invoice.save();
+
+    await recordAudit({
+      actorId: req.user?.userId,
+      actorName: req.user?.fullName ?? 'Billing',
+      actorRole: req.user?.role ?? 'BILLING',
+      action: 'REFUND_PAYMENT',
+      entityType: 'Invoice',
+      entityId: String(invoice._id),
+      summary: `Refunded INR ${(req.body.amountMinor / 100).toFixed(2)} for ${payment.referenceId} on ${invoice.invoiceNumber}: ${req.body.reason}`,
+    });
+
+    res.json({ data: invoice });
+  })
+);
+
+billingRouter.post(
+  '/invoices/:id/payments/:referenceId/verify',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING', 'RECEPTIONIST'),
+  asyncHandler(async (req, res) => {
+    const invoice = await Invoice.findById(req.params.id);
+    if (!invoice) throw new ApiError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
+
+    const payment = invoice.payments.find((p) => p.referenceId === req.params.referenceId);
+    if (!payment) throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Payment transaction not found');
+
+    payment.verifiedAt = new Date();
+    payment.verifiedByName = req.user?.fullName ?? 'Billing';
+    await invoice.save();
+
+    await recordAudit({
+      actorId: req.user?.userId,
+      actorName: req.user?.fullName ?? 'Billing',
+      actorRole: req.user?.role ?? 'BILLING',
+      action: 'VERIFY_PAYMENT',
+      entityType: 'Invoice',
+      entityId: String(invoice._id),
+      summary: `Verified transaction ${payment.referenceId} on ${invoice.invoiceNumber}`,
     });
 
     res.json({ data: invoice });
