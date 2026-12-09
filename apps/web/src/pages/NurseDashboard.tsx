@@ -2,16 +2,56 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Activity, BedDouble, HeartPulse, LogOut, Plus } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { KpiCard } from '../components/KpiCard';
-import { StatusBadge } from '../components/StatusBadge';
 import { Modal } from '../components/Modal';
 import { apiRequest, formatDateTime, formatINR } from '../lib/api';
 import type { DashboardOverview, PatientRecord, VitalRecordItem, WardBedRecord } from '../lib/types';
+
+const WARD_FILTER_TABS = [
+  { value: 'ALL', label: 'All' },
+  { value: 'ICU', label: 'ICU' },
+  { value: 'GENERAL', label: 'General' },
+  { value: 'PRIVATE', label: 'Private' },
+  { value: 'MATERNITY', label: 'Maternity' },
+] as const;
+
+const BED_CARD_STYLES: Record<string, { card: string; dot: string; statusBadge: string }> = {
+  AVAILABLE: {
+    card: 'bg-emerald-50/50 border-emerald-200',
+    dot: 'bg-emerald-500',
+    statusBadge: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+  },
+  OCCUPIED: {
+    card: 'bg-rose-50/50 border-rose-200',
+    dot: 'bg-rose-500',
+    statusBadge: 'bg-rose-100 text-rose-800 border-rose-200',
+  },
+  RESERVED: {
+    card: 'bg-amber-50/60 border-amber-200',
+    dot: 'bg-amber-500',
+    statusBadge: 'bg-amber-100 text-amber-800 border-amber-200',
+  },
+  MAINTENANCE: {
+    card: 'bg-slate-100/80 border-slate-300',
+    dot: 'bg-slate-500',
+    statusBadge: 'bg-slate-200 text-slate-700 border-slate-300',
+  },
+};
+
+const WARD_TYPE_BADGES: Record<string, string> = {
+  ICU: 'bg-rose-50 text-rose-700 border-rose-200',
+  GENERAL: 'bg-sky-50 text-sky-700 border-sky-200',
+  PRIVATE: 'bg-violet-50 text-violet-700 border-violet-200',
+  MATERNITY: 'bg-pink-50 text-pink-700 border-pink-200',
+  PEDIATRICS: 'bg-teal-50 text-teal-700 border-teal-200',
+  EMERGENCY: 'bg-orange-50 text-orange-700 border-orange-200',
+};
 
 export function NurseDashboard() {
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
   const [beds, setBeds] = useState<WardBedRecord[]>([]);
   const [patients, setPatients] = useState<PatientRecord[]>([]);
   const [vitals, setVitals] = useState<VitalRecordItem[]>([]);
+  const [wardFilter, setWardFilter] = useState<string>('ALL');
   const [admitBed, setAdmitBed] = useState<WardBedRecord | null>(null);
   const [selectedPatientId, setSelectedPatientId] = useState('');
   const [vitalModal, setVitalModal] = useState(false);
@@ -81,8 +121,12 @@ export function NurseDashboard() {
     await load();
   }
 
-  const occupied = beds.filter((b) => b.status === 'OCCUPIED').length;
-  const available = beds.filter((b) => b.status === 'AVAILABLE').length;
+  const occupied = beds.filter((b) => String(b.status).toUpperCase() === 'OCCUPIED').length;
+  const available = beds.filter((b) => String(b.status).toUpperCase() === 'AVAILABLE').length;
+  const filteredBeds =
+    wardFilter === 'ALL'
+      ? beds
+      : beds.filter((b) => String(b.wardType).toUpperCase() === wardFilter);
 
   return (
     <AppShell
@@ -98,7 +142,7 @@ export function NurseDashboard() {
 
       {/* Ward Bed Grid */}
       <div className="bg-white rounded-xl border border-slate-200 p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
           <div>
             <h3 className="text-sm font-semibold text-slate-900">Hospital Ward & Bed Matrix</h3>
             <p className="text-xs text-slate-500">Click an available bed to admit an inpatient or discharge an occupied bed</p>
@@ -112,66 +156,136 @@ export function NurseDashboard() {
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {beds.map((bed) => (
-            <div
-              key={bed._id}
-              className={`rounded-xl border p-4 flex flex-col justify-between transition-all ${
-                bed.status === 'OCCUPIED'
-                  ? 'bg-rose-50/50 border-rose-200'
-                  : bed.status === 'AVAILABLE'
-                  ? 'bg-emerald-50/40 border-emerald-200'
-                  : 'bg-slate-50 border-slate-200'
-              }`}
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-sm font-bold text-slate-900">{bed.bedCode}</span>
-                  <StatusBadge value={bed.status} />
-                </div>
-                <div className="text-xs font-medium text-slate-700 mt-1">
-                  {bed.wardName} ({bed.wardType})
-                </div>
-                <div className="text-[11px] text-slate-500">
-                  {bed.floor} • {formatINR(bed.dailyRateMinor)}/day
-                </div>
+        <div className="flex flex-wrap items-center gap-1.5 mb-4">
+          {WARD_FILTER_TABS.map((tab) => {
+            const count =
+              tab.value === 'ALL'
+                ? beds.length
+                : beds.filter((b) => String(b.wardType).toUpperCase() === tab.value).length;
+            const active = wardFilter === tab.value;
+            return (
+              <button
+                key={tab.value}
+                type="button"
+                onClick={() => setWardFilter(tab.value)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border transition-colors ${
+                  active
+                    ? 'bg-[#0F2942] text-white border-[#0F2942]'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[10px] ${
+                    active ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-700'
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
 
-                {bed.currentPatientId && (
-                  <div className="mt-3 p-2.5 rounded-lg bg-white border border-rose-100 text-xs">
-                    <div className="font-semibold text-slate-900">{bed.currentPatientId.fullName}</div>
-                    <div className="text-[11px] text-slate-500">
-                      {bed.currentPatientId.mrn} • {bed.currentPatientId.bloodGroup}
+        {filteredBeds.length === 0 ? (
+          <div className="py-10 px-4 text-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50">
+            <BedDouble className="w-7 h-7 text-slate-400 mx-auto mb-2" />
+            <p className="text-xs font-semibold text-slate-700">
+              No beds found in the selected ward
+            </p>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Switch ward filters to view available or occupied beds across other units.
+            </p>
+            {wardFilter !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setWardFilter('ALL')}
+                className="mt-3 px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-100"
+              >
+                Show All Wards
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {filteredBeds.map((bed) => {
+              const normalizedStatus = String(bed.status).toUpperCase();
+              const normalizedWard = String(bed.wardType).toUpperCase();
+              const style = BED_CARD_STYLES[normalizedStatus] ?? BED_CARD_STYLES.MAINTENANCE;
+              const wardBadgeStyle = WARD_TYPE_BADGES[normalizedWard] ?? 'bg-slate-100 text-slate-700 border-slate-200';
+
+              return (
+                <div
+                  key={bed._id}
+                  className={`rounded-xl border p-4 flex flex-col justify-between transition-all ${style.card}`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-sm font-bold text-slate-900">{bed.bedCode}</span>
+                      <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border ${style.statusBadge}`}>
+                        <span className={`w-1.5 h-1.5 rounded-full ${style.dot}`} />
+                        {normalizedStatus}
+                      </span>
                     </div>
-                    {bed.assignedNurseName && (
-                      <div className="text-[10px] text-teal-700 mt-0.5">Nurse: {bed.assignedNurseName}</div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                      <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase border ${wardBadgeStyle}`}>
+                        {bed.wardType}
+                      </span>
+                      {bed.wardName && (
+                        <span className="text-xs font-medium text-slate-700">{bed.wardName}</span>
+                      )}
+                    </div>
+
+                    <div className="text-[11px] text-slate-500 mt-1">
+                      {bed.floor || 'Ward Floor'}
+                      {typeof bed.dailyRateMinor === 'number' ? ` • ${formatINR(bed.dailyRateMinor)}/day` : ''}
+                    </div>
+
+                    {bed.currentPatientId && (
+                      <div className="mt-3 p-2.5 rounded-lg bg-white border border-rose-100 text-xs">
+                        <div className="font-semibold text-slate-900">{bed.currentPatientId.fullName}</div>
+                        <div className="text-[11px] text-slate-500">
+                          <span className="font-mono">{bed.currentPatientId.mrn}</span>
+                          {bed.currentPatientId.bloodGroup ? ` • ${bed.currentPatientId.bloodGroup}` : ''}
+                        </div>
+                        {bed.admittedAt && (
+                          <div className="text-[10px] text-slate-500 mt-0.5">
+                            Admitted: {formatDateTime(bed.admittedAt)}
+                          </div>
+                        )}
+                        {bed.assignedNurseName && (
+                          <div className="text-[10px] text-teal-700 mt-0.5">Nurse: {bed.assignedNurseName}</div>
+                        )}
+                      </div>
                     )}
                   </div>
-                )}
-              </div>
 
-              <div className="mt-3 pt-2">
-                {bed.status === 'AVAILABLE' && (
-                  <button
-                    type="button"
-                    onClick={() => setAdmitBed(bed)}
-                    className="w-full py-1.5 rounded-lg bg-[#0F2942] hover:bg-slate-800 text-white text-xs font-semibold"
-                  >
-                    Admit Patient
-                  </button>
-                )}
-                {bed.status === 'OCCUPIED' && (
-                  <button
-                    type="button"
-                    onClick={() => handleDischarge(bed._id)}
-                    className="w-full py-1.5 rounded-lg border border-rose-300 text-rose-700 hover:bg-rose-100 text-xs font-semibold inline-flex items-center justify-center gap-1"
-                  >
-                    <LogOut className="w-3.5 h-3.5" /> Discharge Bed
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
+                  <div className="mt-3 pt-2">
+                    {normalizedStatus === 'AVAILABLE' && (
+                      <button
+                        type="button"
+                        onClick={() => setAdmitBed(bed)}
+                        className="w-full py-1.5 rounded-lg bg-[#0F2942] hover:bg-slate-800 text-white text-xs font-semibold"
+                      >
+                        Admit Patient
+                      </button>
+                    )}
+                    {normalizedStatus === 'OCCUPIED' && (
+                      <button
+                        type="button"
+                        onClick={() => handleDischarge(bed._id)}
+                        className="w-full py-1.5 rounded-lg border border-rose-300 text-rose-700 hover:bg-rose-100 text-xs font-semibold inline-flex items-center justify-center gap-1"
+                      >
+                        <LogOut className="w-3.5 h-3.5" /> Discharge Bed
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Recent Vitals Feed */}
