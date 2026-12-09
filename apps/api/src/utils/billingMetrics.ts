@@ -5,7 +5,7 @@ export interface BillingInvoiceInput {
   departmentName: string;
   totalMinor: number;
   paidMinor: number;
-  status: 'UNPAID' | 'PARTIAL' | 'PAID' | 'REFUNDED';
+  status: 'DRAFT' | 'UNPAID' | 'PARTIAL' | 'PAID' | 'REFUNDED' | 'CANCELLED';
   dueDate: Date | string;
   createdAt: Date | string;
   payments: Array<{
@@ -52,12 +52,18 @@ export interface PaymentStatusItem {
   color: string;
 }
 
-function toDate(d: Date | string): Date {
-  return d instanceof Date ? d : new Date(d);
+function toDate(value: Date | string): Date {
+  return value instanceof Date ? value : new Date(value);
 }
 
-function startOfDayUTC(d: Date): Date {
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+function startOfDayUTC(value: Date): Date {
+  return new Date(
+    Date.UTC(
+      value.getUTCFullYear(),
+      value.getUTCMonth(),
+      value.getUTCDate()
+    )
+  );
 }
 
 export function computeBillingOverview(
@@ -66,8 +72,12 @@ export function computeBillingOverview(
   now: Date = new Date()
 ) {
   const todayStart = startOfDayUTC(now);
-  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const prevMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+  const monthStart = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)
+  );
+  const prevMonthStart = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)
+  );
 
   let totalRevenueMinor = 0;
   let todayRevenueMinor = 0;
@@ -78,7 +88,10 @@ export function computeBillingOverview(
   let paidInvoicesCount = 0;
   let outstandingAmountMinor = 0;
 
-  const statusBuckets: Record<PaymentStatusItem['label'], { count: number; amountMinor: number; color: string }> = {
+  const statusBuckets: Record<
+    PaymentStatusItem['label'],
+    { count: number; amountMinor: number; color: string }
+  > = {
     Paid: { count: 0, amountMinor: 0, color: '#10B981' },
     'Partially Paid': { count: 0, amountMinor: 0, color: '#F59E0B' },
     Pending: { count: 0, amountMinor: 0, color: '#7C3AED' },
@@ -86,52 +99,58 @@ export function computeBillingOverview(
     Cancelled: { count: 0, amountMinor: 0, color: '#94A3B8' },
   };
 
-  // Daily (last 7 days), Weekly (last 4 weeks), Monthly (last 6 months)
   const dailyMap = new Map<string, number>();
   for (let i = 6; i >= 0; i--) {
-    const d = new Date(todayStart.getTime() - i * 86400_000);
-    const key = d.toISOString().slice(0, 10);
-    dailyMap.set(key, 0);
+    const date = new Date(todayStart.getTime() - i * 86400_000);
+    dailyMap.set(date.toISOString().slice(0, 10), 0);
   }
 
   const weeklyMap = new Map<string, number>();
-  for (let w = 3; w >= 0; w--) {
-    weeklyMap.set(`Week -${w === 0 ? 'Current' : w}`, 0);
+  for (let week = 3; week >= 0; week--) {
+    weeklyMap.set(`Week -${week === 0 ? 'Current' : week}`, 0);
   }
+
   const weekKeys = Array.from(weeklyMap.keys());
 
   const monthlyMap = new Map<string, number>();
-  for (let m = 5; m >= 0; m--) {
-    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - m, 1));
-    const key = d.toLocaleString('en-US', { month: 'short', year: '2-digit', timeZone: 'UTC' });
+  for (let month = 5; month >= 0; month--) {
+    const date = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - month, 1)
+    );
+    const key = date.toLocaleString('en-US', {
+      month: 'short',
+      year: '2-digit',
+      timeZone: 'UTC',
+    });
     monthlyMap.set(key, 0);
   }
 
   const transactions: TransactionRow[] = [];
 
-  for (const inv of invoices) {
-    const due = toDate(inv.dueDate);
-    const balance = Math.max(0, inv.totalMinor - inv.paidMinor);
+  for (const invoice of invoices) {
+    const dueDate = toDate(invoice.dueDate);
+    const balance = Math.max(0, invoice.totalMinor - invoice.paidMinor);
 
-    if (inv.status !== 'REFUNDED') {
-      totalRevenueMinor += inv.paidMinor;
+    if (invoice.status !== 'REFUNDED' && invoice.status !== 'CANCELLED') {
+      totalRevenueMinor += invoice.paidMinor;
       outstandingAmountMinor += balance;
     }
 
-    if (inv.status === 'PAID') {
+    if (invoice.status === 'PAID') {
       paidInvoicesCount += 1;
       statusBuckets.Paid.count += 1;
-      statusBuckets.Paid.amountMinor += inv.totalMinor;
-    } else if (inv.status === 'REFUNDED') {
+      statusBuckets.Paid.amountMinor += invoice.totalMinor;
+    } else if (invoice.status === 'REFUNDED' || invoice.status === 'CANCELLED') {
       statusBuckets.Cancelled.count += 1;
-      statusBuckets.Cancelled.amountMinor += inv.totalMinor;
+      statusBuckets.Cancelled.amountMinor += invoice.totalMinor;
     } else {
       pendingPaymentsCount += 1;
       pendingPaymentsMinor += balance;
-      if (due < todayStart) {
+
+      if (dueDate < todayStart) {
         statusBuckets.Overdue.count += 1;
         statusBuckets.Overdue.amountMinor += balance;
-      } else if (inv.status === 'PARTIAL') {
+      } else if (invoice.status === 'PARTIAL') {
         statusBuckets['Partially Paid'].count += 1;
         statusBuckets['Partially Paid'].amountMinor += balance;
       } else {
@@ -140,57 +159,83 @@ export function computeBillingOverview(
       }
     }
 
-    for (const p of inv.payments ?? []) {
-      const paidAt = toDate(p.paidAt);
-      if (inv.status !== 'REFUNDED') {
+    for (const payment of invoice.payments ?? []) {
+      const paidAt = toDate(payment.paidAt);
+
+      if (invoice.status !== 'REFUNDED' && invoice.status !== 'CANCELLED') {
         if (paidAt >= todayStart) {
-          todayRevenueMinor += p.amountMinor;
+          todayRevenueMinor += payment.amountMinor;
         }
+
         if (paidAt >= monthStart) {
-          monthlyRevenueMinor += p.amountMinor;
+          monthlyRevenueMinor += payment.amountMinor;
         } else if (paidAt >= prevMonthStart && paidAt < monthStart) {
-          prevMonthRevenueMinor += p.amountMinor;
+          prevMonthRevenueMinor += payment.amountMinor;
         }
 
         const dayKey = paidAt.toISOString().slice(0, 10);
         if (dailyMap.has(dayKey)) {
-          dailyMap.set(dayKey, (dailyMap.get(dayKey) ?? 0) + p.amountMinor);
+          dailyMap.set(
+            dayKey,
+            (dailyMap.get(dayKey) ?? 0) + payment.amountMinor
+          );
         }
 
-        const diffDays = Math.floor((todayStart.getTime() - startOfDayUTC(paidAt).getTime()) / 86400_000);
+        const diffDays = Math.floor(
+          (todayStart.getTime() - startOfDayUTC(paidAt).getTime()) / 86400_000
+        );
+
         if (diffDays >= 0 && diffDays < 28) {
-          const weekIdx = 3 - Math.floor(diffDays / 7);
-          const wKey = weekKeys[weekIdx];
-          if (wKey) {
-            weeklyMap.set(wKey, (weeklyMap.get(wKey) ?? 0) + p.amountMinor);
+          const weekIndex = 3 - Math.floor(diffDays / 7);
+          const weekKey = weekKeys[weekIndex];
+
+          if (weekKey) {
+            weeklyMap.set(
+              weekKey,
+              (weeklyMap.get(weekKey) ?? 0) + payment.amountMinor
+            );
           }
         }
 
-        const mKey = paidAt.toLocaleString('en-US', { month: 'short', year: '2-digit', timeZone: 'UTC' });
-        if (monthlyMap.has(mKey)) {
-          monthlyMap.set(mKey, (monthlyMap.get(mKey) ?? 0) + p.amountMinor);
+        const monthKey = paidAt.toLocaleString('en-US', {
+          month: 'short',
+          year: '2-digit',
+          timeZone: 'UTC',
+        });
+
+        if (monthlyMap.has(monthKey)) {
+          monthlyMap.set(
+            monthKey,
+            (monthlyMap.get(monthKey) ?? 0) + payment.amountMinor
+          );
         }
       }
 
       transactions.push({
-        transactionId: p.referenceId,
-        patientName: inv.patientName,
-        invoiceNumber: inv.invoiceNumber,
-        paymentMethod: p.method,
-        amountMinor: p.amountMinor,
+        transactionId: payment.referenceId,
+        patientName: invoice.patientName,
+        invoiceNumber: invoice.invoiceNumber,
+        paymentMethod: payment.method,
+        amountMinor: payment.amountMinor,
         paymentDate: paidAt.toISOString(),
-        status: inv.status === 'REFUNDED' ? 'REFUNDED' : 'COMPLETED',
+        status: invoice.status === 'REFUNDED' ? 'REFUNDED' : 'COMPLETED',
       });
     }
   }
 
-  transactions.sort((a, b) => new Date(b.paymentDate).getTime() - new Date(a.paymentDate).getTime());
+  transactions.sort(
+    (first, second) =>
+      new Date(second.paymentDate).getTime() -
+      new Date(first.paymentDate).getTime()
+  );
 
   const insuranceClaimsPending = claims.filter(
-    (c) => c.status === 'SUBMITTED' || c.status === 'UNDER_REVIEW'
+    (claim) =>
+      claim.status === 'SUBMITTED' || claim.status === 'UNDER_REVIEW'
   ).length;
+
   const insuranceClaimsApproved = claims.filter(
-    (c) => c.status === 'APPROVED' || c.status === 'SETTLED'
+    (claim) => claim.status === 'APPROVED' || claim.status === 'SETTLED'
   ).length;
 
   const kpis: BillingOverviewKpis = {
@@ -205,42 +250,47 @@ export function computeBillingOverview(
     insuranceClaimsApproved,
   };
 
-  const dailyRevenue = Array.from(dailyMap.entries()).map(([date, amountMinor]) => ({
-    label: date.slice(5),
-    amountMinor,
-  }));
-
-  const weeklyRevenue = Array.from(weeklyMap.entries()).map(([label, amountMinor]) => ({
-    label,
-    amountMinor,
-  }));
-
-  const monthlyRevenue = Array.from(monthlyMap.entries()).map(([label, amountMinor]) => ({
-    label,
-    amountMinor,
-  }));
-
-  const revenueComparison = [
-    { label: 'Previous Month', amountMinor: prevMonthRevenueMinor },
-    { label: 'Current Month', amountMinor: monthlyRevenueMinor },
-    { label: 'Outstanding Dues', amountMinor: outstandingAmountMinor },
-  ];
-
-  const paymentStatusOverview: PaymentStatusItem[] = (
-    Object.keys(statusBuckets) as Array<PaymentStatusItem['label']>
-  ).map((label) => ({
-    label,
-    ...statusBuckets[label],
-  }));
-
   return {
     kpis,
     charts: {
-      dailyRevenue,
-      weeklyRevenue,
-      monthlyRevenue,
-      revenueComparison,
-      paymentStatusOverview,
+      dailyRevenue: Array.from(dailyMap.entries()).map(
+        ([date, amountMinor]) => ({
+          label: date.slice(5),
+          amountMinor,
+        })
+      ),
+      weeklyRevenue: Array.from(weeklyMap.entries()).map(
+        ([label, amountMinor]) => ({
+          label,
+          amountMinor,
+        })
+      ),
+      monthlyRevenue: Array.from(monthlyMap.entries()).map(
+        ([label, amountMinor]) => ({
+          label,
+          amountMinor,
+        })
+      ),
+      revenueComparison: [
+        {
+          label: 'Previous Month',
+          amountMinor: prevMonthRevenueMinor,
+        },
+        {
+          label: 'Current Month',
+          amountMinor: monthlyRevenueMinor,
+        },
+        {
+          label: 'Outstanding Dues',
+          amountMinor: outstandingAmountMinor,
+        },
+      ],
+      paymentStatusOverview: (
+        Object.keys(statusBuckets) as Array<PaymentStatusItem['label']>
+      ).map((label) => ({
+        label,
+        ...statusBuckets[label],
+      })),
     },
     transactions,
   };
@@ -248,7 +298,7 @@ export function computeBillingOverview(
 
 export function filterAndPaginateTransactions(
   transactions: TransactionRow[],
-  opts: {
+  options: {
     search?: string;
     method?: string;
     status?: string;
@@ -256,21 +306,45 @@ export function filterAndPaginateTransactions(
     limit?: number;
   }
 ) {
-  const searchLower = opts.search?.trim().toLowerCase() ?? '';
-  const filtered = transactions.filter((t) => {
-    if (opts.method && opts.method !== 'ALL' && t.paymentMethod !== opts.method) return false;
-    if (opts.status && opts.status !== 'ALL' && t.status !== opts.status) return false;
-    if (searchLower) {
-      const hay = `${t.transactionId} ${t.patientName} ${t.invoiceNumber} ${t.paymentMethod}`.toLowerCase();
-      if (!hay.includes(searchLower)) return false;
+  const search = options.search?.trim().toLowerCase() ?? '';
+
+  const filtered = transactions.filter((transaction) => {
+    if (
+      options.method &&
+      options.method !== 'ALL' &&
+      transaction.paymentMethod !== options.method
+    ) {
+      return false;
     }
+
+    if (
+      options.status &&
+      options.status !== 'ALL' &&
+      transaction.status !== options.status
+    ) {
+      return false;
+    }
+
+    if (search) {
+      const searchableText = (
+        `${transaction.transactionId} ` +
+        `${transaction.patientName} ` +
+        `${transaction.invoiceNumber} ` +
+        `${transaction.paymentMethod}`
+      ).toLowerCase();
+
+      if (!searchableText.includes(search)) {
+        return false;
+      }
+    }
+
     return true;
   });
 
-  const limit = Math.min(50, Math.max(1, opts.limit ?? 8));
+  const limit = Math.min(50, Math.max(1, options.limit ?? 8));
   const total = filtered.length;
   const totalPages = Math.max(1, Math.ceil(total / limit));
-  const page = Math.min(totalPages, Math.max(1, opts.page ?? 1));
+  const page = Math.min(totalPages, Math.max(1, options.page ?? 1));
   const start = (page - 1) * limit;
 
   return {
@@ -280,4 +354,141 @@ export function filterAndPaginateTransactions(
     limit,
     totalPages,
   };
+}
+
+export function isInvoiceOverdue(
+  status: string,
+  dueDate: Date | string,
+  totalMinor: number,
+  paidMinor: number,
+  now: Date = new Date()
+): boolean {
+  if (
+    status === 'PAID' ||
+    status === 'REFUNDED' ||
+    status === 'CANCELLED' ||
+    status === 'DRAFT'
+  ) {
+    return false;
+  }
+
+  const balance = Math.max(0, totalMinor - paidMinor);
+  return balance > 0 && toDate(dueDate) < startOfDayUTC(now);
+}
+
+const VALID_TRANSITIONS: Record<string, string[]> = {
+  DRAFT: ['UNPAID', 'CANCELLED'],
+  UNPAID: ['PARTIAL', 'PAID', 'CANCELLED'],
+  PARTIAL: ['PAID'],
+  PAID: ['REFUNDED'],
+  REFUNDED: [],
+  CANCELLED: [],
+};
+
+export function canTransitionInvoiceStatus(from: string, to: string): boolean {
+  return (VALID_TRANSITIONS[from] ?? []).includes(to);
+}
+
+export interface InvoiceLineItemInput {
+  category:
+    | 'CONSULTATION'
+    | 'BED'
+    | 'LAB'
+    | 'PHARMACY'
+    | 'PROCEDURE'
+    | 'EMERGENCY';
+  description: string;
+  qty: number;
+  unitPriceMinor: number;
+}
+
+export function calculateInvoiceTotals(
+  rawItems: InvoiceLineItemInput[],
+  discountType: 'FIXED' | 'PERCENT' = 'FIXED',
+  discountValue = 0,
+  taxPct = 5
+) {
+  const items = rawItems.map((item) => ({
+    ...item,
+    totalMinor: item.qty * item.unitPriceMinor,
+  }));
+
+  const subtotalMinor = items.reduce(
+    (sum, item) => sum + item.totalMinor,
+    0
+  );
+
+  const rawDiscount =
+    discountType === 'PERCENT'
+      ? Math.round(
+          (subtotalMinor * Math.min(100, Math.max(0, discountValue))) / 100
+        )
+      : Math.max(0, discountValue);
+
+  const discountMinor = Math.min(subtotalMinor, rawDiscount);
+  const taxableMinor = Math.max(0, subtotalMinor - discountMinor);
+  const taxMinor = Math.round(
+    (taxableMinor * Math.min(30, Math.max(0, taxPct))) / 100
+  );
+  const totalMinor = taxableMinor + taxMinor;
+
+  return {
+    items,
+    subtotalMinor,
+    discountMinor,
+    taxMinor,
+    totalMinor,
+  };
+}
+
+export function validatePaymentAmount(
+  remainingMinor: number,
+  amountMinor: number
+): { valid: boolean; reason?: string } {
+  if (!Number.isFinite(amountMinor) || amountMinor <= 0) {
+    return {
+      valid: false,
+      reason: 'Payment amount must be greater than zero',
+    };
+  }
+
+  if (remainingMinor <= 0) {
+    return {
+      valid: false,
+      reason: 'Invoice is already settled',
+    };
+  }
+
+  if (amountMinor > remainingMinor) {
+    return {
+      valid: false,
+      reason: 'Payment amount exceeds remaining invoice balance',
+    };
+  }
+
+  return { valid: true };
+}
+
+export function validateRefundAmount(
+  paidMinor: number,
+  alreadyRefundedMinor: number,
+  refundMinor: number
+): { valid: boolean; reason?: string } {
+  if (!Number.isFinite(refundMinor) || refundMinor <= 0) {
+    return {
+      valid: false,
+      reason: 'Refund amount must be greater than zero',
+    };
+  }
+
+  const refundableMinor = Math.max(0, paidMinor - alreadyRefundedMinor);
+
+  if (refundMinor > refundableMinor) {
+    return {
+      valid: false,
+      reason: 'Refund amount exceeds refundable payment balance',
+    };
+  }
+
+  return { valid: true };
 }
