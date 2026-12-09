@@ -161,3 +161,66 @@ pharmacyRouter.post(
     }
   })
 );
+
+import { generatePrescriptionPdfBuffer } from '../utils/invoicePdf.js';
+
+pharmacyRouter.get(
+  '/prescriptions/:id/pdf',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const rx = await Prescription.findById(req.params.id)
+      .populate('patientId', 'mrn fullName')
+      .populate('doctorId', 'fullName')
+      .lean();
+    if (!rx) throw new ApiError(404, 'PRESCRIPTION_NOT_FOUND', 'Prescription not found');
+
+    const patient = rx.patientId as unknown as { _id?: unknown; fullName?: string; mrn?: string } | null;
+    if (req.user?.role === 'PATIENT' && String(patient?._id) !== req.user.patientId) {
+      throw new ApiError(403, 'FORBIDDEN', 'Cannot download another patient prescription');
+    }
+
+    const doctor = rx.doctorId as unknown as { fullName?: string } | null;
+    const pdf = generatePrescriptionPdfBuffer({
+      rxNumber: rx.rxNumber,
+      patientName: patient?.fullName ?? 'Unknown Patient',
+      patientMrn: patient?.mrn ?? 'N/A',
+      doctorName: doctor?.fullName ?? 'Attending Physician',
+      status: rx.status,
+      issuedDate: ((rx as unknown as { createdAt?: Date }).createdAt ?? new Date()).toISOString(),
+      items: rx.items,
+    });
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${rx.rxNumber}.pdf"`);
+    res.send(pdf);
+  })
+);
+
+pharmacyRouter.post(
+  '/prescriptions/:id/refill',
+  authenticate,
+  requireRoles('PATIENT'),
+  asyncHandler(async (req, res) => {
+    const rx = await Prescription.findById(req.params.id).lean();
+    if (!rx) throw new ApiError(404, 'PRESCRIPTION_NOT_FOUND', 'Prescription not found');
+
+    if (String(rx.patientId) !== req.user?.patientId) {
+      throw new ApiError(403, 'FORBIDDEN', 'Cannot request refill for another patient prescription');
+    }
+    if (rx.status === 'CANCELLED') {
+      throw new ApiError(409, 'REFILL_NOT_ALLOWED', 'Cannot request refill for a cancelled prescription');
+    }
+
+    await recordAudit({
+      actorId: req.user?.userId,
+      actorName: req.user?.fullName ?? 'Patient',
+      actorRole: 'PATIENT',
+      action: 'REQUEST_REFILL',
+      entityType: 'Prescription',
+      entityId: String(rx._id),
+      summary: `Patient requested refill for ${rx.rxNumber}${req.body?.note ? `: ${String(req.body.note)}` : ''}`,
+    });
+
+    res.status(201).json({ data: { requested: true, rxNumber: rx.rxNumber, status: 'PENDING_APPROVAL' } });
+  })
+);
