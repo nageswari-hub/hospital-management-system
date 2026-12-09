@@ -1,11 +1,58 @@
+
 import { useEffect, useState, type FormEvent } from 'react';
-import { CalendarPlus, CheckCircle2, Loader2, Search, Sparkles, UserPlus, Users } from 'lucide-react';
+import {
+  CalendarPlus,
+  CheckCircle2,
+  Clock,
+  Loader2,
+  RefreshCw,
+  Search,
+  Sparkles,
+  UserPlus,
+  Users,
+} from 'lucide-react';
+
 import { AppShell } from '../components/AppShell';
 import { KpiCard } from '../components/KpiCard';
 import { StatusBadge } from '../components/StatusBadge';
 import { Modal } from '../components/Modal';
-import { apiRequest, formatINR } from '../lib/api';
-import type { AppointmentRecord, DashboardOverview, DoctorRecord, PatientRecord } from '../lib/types';
+import { apiRequest, formatDate, formatINR } from '../lib/api';
+
+import type {
+  AppointmentRecord,
+  DashboardOverview,
+  DoctorRecord,
+  PatientRecord,
+} from '../lib/types';
+
+const QUEUE_STATUS_FILTERS = [
+  { value: 'ALL', label: 'All' },
+  { value: 'SCHEDULED', label: 'Waiting / Scheduled' },
+  { value: 'CHECKED_IN', label: 'Checked-In' },
+  { value: 'IN_CONSULTATION', label: 'In Consultation' },
+  { value: 'COMPLETED', label: 'Completed' },
+] as const;
+
+const PRIORITY_STYLES: Record<string, string> = {
+  EMERGENCY: 'bg-rose-100 text-rose-800 border-rose-300 font-semibold',
+  STAT: 'bg-rose-100 text-rose-800 border-rose-300 font-semibold',
+  URGENT: 'bg-amber-50 text-amber-800 border-amber-300 font-medium',
+  ROUTINE: 'bg-slate-100 text-slate-700 border-slate-200',
+  NORMAL: 'bg-sky-50 text-sky-700 border-sky-200',
+};
+
+function PriorityBadge({ priority }: { priority?: string }) {
+  const normalized = (priority ?? 'NORMAL').toUpperCase();
+  const classes = PRIORITY_STYLES[normalized] ?? PRIORITY_STYLES.NORMAL;
+
+  return (
+    <span
+      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] border ${classes}`}
+    >
+      {normalized}
+    </span>
+  );
+}
 
 const INITIAL_PATIENT_FORM = {
   fullName: '',
@@ -22,14 +69,19 @@ const INITIAL_PATIENT_FORM = {
 
 function computeAgeLabel(dateOfBirth: string): string {
   if (!dateOfBirth) return '';
+
   const dob = new Date(dateOfBirth);
   if (Number.isNaN(dob.getTime())) return '';
 
   const today = new Date();
+
   let age = today.getFullYear() - dob.getFullYear();
   const monthDiff = today.getMonth() - dob.getMonth();
 
-  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < dob.getDate())) {
+  if (
+    monthDiff < 0 ||
+    (monthDiff === 0 && today.getDate() < dob.getDate())
+  ) {
     age -= 1;
   }
 
@@ -50,7 +102,12 @@ function parseAllergies(raw: string): string[] {
 function isValidPhone(phone: string): boolean {
   const trimmed = phone.trim();
   const digits = trimmed.replace(/\D/g, '');
-  return /^[+\d\s()-]{7,20}$/.test(trimmed) && digits.length >= 7 && digits.length <= 15;
+
+  return (
+    /^[+\d\s()-]{7,20}$/.test(trimmed) &&
+    digits.length >= 7 &&
+    digits.length <= 15
+  );
 }
 
 export function ReceptionDashboard() {
@@ -58,17 +115,35 @@ export function ReceptionDashboard() {
   const [patients, setPatients] = useState<PatientRecord[]>([]);
   const [doctors, setDoctors] = useState<DoctorRecord[]>([]);
   const [appointments, setAppointments] = useState<AppointmentRecord[]>([]);
+
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [careFilter, setCareFilter] = useState<string>('ALL');
   const [query, setQuery] = useState('');
+
   const [patientModal, setPatientModal] = useState(false);
   const [apptModal, setApptModal] = useState(false);
+
   const [error, setError] = useState('');
   const [patientModalError, setPatientModalError] = useState('');
+
+  const [loadingQueue, setLoadingQueue] = useState(true);
+  const [refreshingQueue, setRefreshingQueue] = useState(false);
   const [submittingPatient, setSubmittingPatient] = useState(false);
-  const [registeredBanner, setRegisteredBanner] = useState<{ fullName: string; mrn: string } | null>(null);
-  const [actionRow, setActionRow] = useState<{ id: string; type: 'check_in' | 'cancel' } | null>(null);
-  const [queueNotice, setQueueNotice] = useState<{ tokenNumber: string; message: string } | null>(null);
+
+  const [registeredBanner, setRegisteredBanner] = useState<{
+    fullName: string;
+    mrn: string;
+  } | null>(null);
+
+  const [actionRow, setActionRow] = useState<{
+    id: string;
+    type: 'check_in' | 'cancel';
+  } | null>(null);
+
+  const [queueNotice, setQueueNotice] = useState<{
+    tokenNumber: string;
+    message: string;
+  } | null>(null);
 
   const [patientForm, setPatientForm] = useState(INITIAL_PATIENT_FORM);
 
@@ -82,23 +157,30 @@ export function ReceptionDashboard() {
   });
 
   async function load(q = '') {
-    const [ov, pts, docs, appts] = await Promise.all([
-      apiRequest<DashboardOverview>('/dashboard/overview'),
-      apiRequest<PatientRecord[]>(`/patients${q ? `?q=${encodeURIComponent(q)}` : ''}`),
-      apiRequest<DoctorRecord[]>('/admin/doctors'),
-      apiRequest<AppointmentRecord[]>('/appointments'),
-    ]);
+    try {
+      const [ov, pts, docs, appts] = await Promise.all([
+        apiRequest<DashboardOverview>('/dashboard/overview'),
+        apiRequest<PatientRecord[]>(
+          `/patients${q ? `?q=${encodeURIComponent(q)}` : ''}`
+        ),
+        apiRequest<DoctorRecord[]>('/admin/doctors'),
+        apiRequest<AppointmentRecord[]>('/appointments'),
+      ]);
 
-    setOverview(ov);
-    setPatients(pts);
-    setDoctors(docs);
-    setAppointments(appts);
+      setOverview(ov);
+      setPatients(pts);
+      setDoctors(docs);
+      setAppointments(appts);
 
-    if (pts.length > 0 && !apptForm.patientId) {
-      setApptForm((previous) => ({ ...previous, patientId: pts[0]._id }));
-    }
-    if (docs.length > 0 && !apptForm.doctorId) {
-      setApptForm((previous) => ({ ...previous, doctorId: docs[0]._id }));
+      setApptForm((previous) => ({
+        ...previous,
+        patientId:
+          previous.patientId || pts[0]?._id || '',
+        doctorId:
+          previous.doctorId || docs[0]?._id || '',
+      }));
+    } finally {
+      setLoadingQueue(false);
     }
   }
 
@@ -106,7 +188,20 @@ export function ReceptionDashboard() {
     load().catch((err) => setError((err as Error).message));
   }, []);
 
-  async function handleCreatePatient(e: FormEvent) {
+  async function handleRefreshQueue() {
+    setRefreshingQueue(true);
+    setError('');
+
+    try {
+      await load(query);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setRefreshingQueue(false);
+    }
+  }
+
+  async function handleCreatePatient(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setPatientModalError('');
 
@@ -121,18 +216,22 @@ export function ReceptionDashboard() {
       setPatientModalError('Full name must be at least 2 characters.');
       return;
     }
+
     if (!patientForm.dateOfBirth || !computeAgeLabel(patientForm.dateOfBirth)) {
       setPatientModalError('Please enter a valid date of birth.');
       return;
     }
+
     if (!isValidPhone(phone)) {
       setPatientModalError('Please enter a valid phone number (7–15 digits).');
       return;
     }
+
     if (address.length < 3) {
       setPatientModalError('Address must be at least 3 characters.');
       return;
     }
+
     if (
       emergencyName.length < 2 ||
       emergencyRelation.length < 2 ||
@@ -169,18 +268,16 @@ export function ReceptionDashboard() {
         fullName: created.fullName,
         mrn: created.mrn,
       });
+
       setPatientForm(INITIAL_PATIENT_FORM);
       setPatientModal(false);
+
       await load(query);
     } catch (err) {
       setPatientModalError((err as Error).message);
     } finally {
       setSubmittingPatient(false);
     }
-  }
-
-  async function handleBookAppointment(e: FormEvent) {
-    e.preventEvent();
   }
 
   async function handleCheckIn(appt: AppointmentRecord) {
@@ -200,21 +297,22 @@ export function ReceptionDashboard() {
       );
 
       const tokenNumber = updated?.tokenNumber || appt.tokenNumber;
+
       setQueueNotice({
         tokenNumber,
-        message: `${appt.patientId?.fullName ? `${appt.patientId.fullName} checked in` : 'Patient checked in'} — Token`,
+        message: `${
+          appt.patientId?.fullName
+            ? `${appt.patientId.fullName} checked in`
+            : 'Patient checked in'
+        } — Token`,
       });
+
       await load(query);
     } catch (err) {
       setError((err as Error).message);
     } finally {
       setActionRow(null);
     }
-  }
-
-  async function handleToggleDoctorAvailability(id: string) {
-    await apiRequest(`/admin/doctors/${id}/availability`, { method: 'PATCH' });
-    await load(query);
   }
 
   async function handleCancelAppointment(appt: AppointmentRecord) {
@@ -229,6 +327,7 @@ export function ReceptionDashboard() {
         method: 'PATCH',
         body: JSON.stringify({ status: 'CANCELLED' }),
       });
+
       await load(query);
     } catch (err) {
       setError((err as Error).message);
@@ -236,6 +335,73 @@ export function ReceptionDashboard() {
       setActionRow(null);
     }
   }
+
+  async function handleToggleDoctorAvailability(id: string) {
+    try {
+      await apiRequest(`/admin/doctors/${id}/availability`, {
+        method: 'PATCH',
+      });
+
+      await load(query);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  async function handleBookAppointment(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setError('');
+
+    if (!apptForm.patientId || !apptForm.doctorId) {
+      setError('Please select both a patient and a doctor.');
+      return;
+    }
+
+    try {
+      const created = await apiRequest<AppointmentRecord>(
+        '/appointments',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            ...apptForm,
+            scheduledAt: new Date().toISOString(),
+          }),
+        }
+      );
+
+      if (created?.tokenNumber) {
+        setQueueNotice({
+          tokenNumber: created.tokenNumber,
+          message: `Appointment booked${
+            created.patientId?.fullName
+              ? ` for ${created.patientId.fullName}`
+              : ''
+          } — generated token`,
+        });
+      }
+
+      setApptModal(false);
+
+      setApptForm((previous) => ({
+        ...previous,
+        reason: '',
+      }));
+
+      await load(query);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  const filteredQueue =
+    statusFilter === 'ALL'
+      ? appointments
+      : appointments.filter((a) => a.status === statusFilter);
+
+  const filteredPatients =
+    careFilter === 'ALL'
+      ? patients
+      : patients.filter((patient) => patient.careStatus === careFilter);
 
   return (
     <AppShell
@@ -262,13 +428,16 @@ export function ReceptionDashboard() {
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
             <span>
               Registered{' '}
-              <span className="font-semibold">{registeredBanner.fullName}</span>
-              {' '}with Auto-MRN{' '}
+              <span className="font-semibold">
+                {registeredBanner.fullName}
+              </span>{' '}
+              with Auto-MRN{' '}
               <span className="font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-300">
                 {registeredBanner.mrn}
               </span>
             </span>
           </div>
+
           <button
             type="button"
             onClick={() => setRegisteredBanner(null)}
@@ -286,12 +455,18 @@ export function ReceptionDashboard() {
           icon={Users}
           tone="navy"
         />
+
         <KpiCard
           title="Checked-In Queue"
-          value={appointments.filter((appointment) => appointment.status === 'CHECKED_IN').length}
+          value={
+            appointments.filter(
+              (appointment) => appointment.status === 'CHECKED_IN'
+            ).length
+          }
           icon={CheckCircle2}
           tone="teal"
         />
+
         <KpiCard
           title="On-Duty Consultants"
           value={doctors.length}
@@ -303,12 +478,14 @@ export function ReceptionDashboard() {
       <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="relative flex-1 min-w-[220px] max-w-md">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+
           <input
             placeholder="Search patient by name, MRN, or phone..."
             value={query}
             onChange={(event) => {
-              setQuery(event.target.value);
-              load(event.target.value).catch(console.error);
+              const value = event.target.value;
+              setQuery(value);
+              load(value).catch((err) => setError((err as Error).message));
             }}
             className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-300 text-xs"
           />
@@ -341,35 +518,65 @@ export function ReceptionDashboard() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <h3 className="text-sm font-semibold text-slate-900">
-              OPD Token Queue (
-              {statusFilter === 'ALL'
-                ? appointments.length
-                : appointments.filter(
-                    (appointment) => appointment.status === statusFilter
-                  ).length}
-              )
-            </h3>
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                Live OPD Token Queue ({filteredQueue.length})
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Real-time token board with priority triage and front-desk check-in
+              </p>
+            </div>
 
-            <select
-              aria-label="Filter queue by status"
-              value={statusFilter}
-              onChange={(event) => setStatusFilter(event.target.value)}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
+            <button
+              type="button"
+              onClick={handleRefreshQueue}
+              disabled={refreshingQueue}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-60 text-xs font-medium text-slate-700"
             >
-              <option value="ALL">All Statuses</option>
-              {[
-                'SCHEDULED',
-                'CHECKED_IN',
-                'IN_CONSULTATION',
-                'COMPLETED',
-                'CANCELLED',
-              ].map((status) => (
-                <option key={status} value={status}>
-                  {status.replace(/_/g, ' ')}
-                </option>
-              ))}
-            </select>
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${
+                  refreshingQueue ? 'animate-spin' : ''
+                }`}
+              />
+              {refreshingQueue ? 'Refreshing...' : 'Refresh'}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 mb-3">
+            {QUEUE_STATUS_FILTERS.map((item) => {
+              const count =
+                item.value === 'ALL'
+                  ? appointments.length
+                  : appointments.filter(
+                      (a) => a.status === item.value
+                    ).length;
+
+              const active = statusFilter === item.value;
+
+              return (
+                <button
+                  key={item.value}
+                  type="button"
+                  onClick={() => setStatusFilter(item.value)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
+                    active
+                      ? 'bg-[#0F2942] text-white border-[#0F2942]'
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  <span
+                    className={`px-1.5 py-0.2 rounded-full text-[10px] ${
+                      active
+                        ? 'bg-white/20 text-white'
+                        : 'bg-slate-200/80 text-slate-700'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
           {queueNotice && (
@@ -383,6 +590,7 @@ export function ReceptionDashboard() {
                   </span>
                 </span>
               </div>
+
               <button
                 type="button"
                 onClick={() => setQueueNotice(null)}
@@ -393,97 +601,154 @@ export function ReceptionDashboard() {
             </div>
           )}
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-slate-500 uppercase">
-                  <th className="py-2 pr-3">Token</th>
-                  <th className="py-2 pr-3">Patient</th>
-                  <th className="py-2 pr-3">Doctor</th>
-                  <th className="py-2 pr-3">Status</th>
-                  <th className="py-2 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {(statusFilter === 'ALL'
-                  ? appointments
-                  : appointments.filter(
-                      (appointment) => appointment.status === statusFilter
-                    )
-                ).map((appointment) => (
-                  <tr key={appointment._id}>
-                    <td className="py-2.5 pr-3 font-mono font-semibold">
-                      {appointment.tokenNumber}
-                    </td>
-                    <td className="py-2.5 pr-3">
-                      <div className="font-semibold text-slate-900">
-                        {appointment.patientId?.fullName}
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        {appointment.patientId?.mrn}
-                      </div>
-                    </td>
-                    <td className="py-2.5 pr-3">
-                      <div className="text-slate-800">
-                        {appointment.doctorId?.fullName}
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        {appointment.slotLabel}
-                      </div>
-                    </td>
-                    <td className="py-2.5 pr-3">
-                      <StatusBadge value={appointment.status} />
-                    </td>
-                    <td className="py-2.5 text-right space-x-1.5">
-                      {appointment.status === 'SCHEDULED' && (
-                        <>
-                          <button
-                            type="button"
-                            disabled={actionRow?.id === appointment._id}
-                            onClick={() => handleCheckIn(appointment)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-60 disabled:cursor-not-allowed text-white text-[11px] font-medium"
-                          >
-                            {actionRow?.id === appointment._id &&
-                              actionRow.type === 'check_in' && (
-                                <Loader2 className="w-3 h-3 animate-spin" />
-                              )}
-                            {actionRow?.id === appointment._id &&
-                            actionRow.type === 'check_in'
-                              ? 'Checking In...'
-                              : 'Check In'}
-                          </button>
+          {loadingQueue && appointments.length === 0 ? (
+            <div className="space-y-2.5 py-2" aria-label="Loading OPD queue">
+              {[0, 1, 2, 3].map((row) => (
+                <div
+                  key={row}
+                  className="h-12 rounded-lg bg-slate-100 animate-pulse border border-slate-200/60"
+                />
+              ))}
+            </div>
+          ) : filteredQueue.length === 0 ? (
+            <div className="py-10 px-4 text-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50">
+              <Clock className="w-7 h-7 text-slate-400 mx-auto mb-2" />
 
-                          <button
-                            type="button"
-                            disabled={actionRow?.id === appointment._id}
-                            onClick={() => handleCancelAppointment(appointment)}
-                            className="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 disabled:opacity-60 disabled:cursor-not-allowed text-[11px] font-medium"
-                          >
-                            {actionRow?.id === appointment._id &&
-                            actionRow.type === 'cancel'
-                              ? 'Cancelling...'
-                              : 'Cancel'}
-                          </button>
-                        </>
-                      )}
-                    </td>
+              <p className="text-xs font-semibold text-slate-700">
+                No appointments in this queue view
+              </p>
+
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {statusFilter === 'ALL'
+                  ? 'Book a new OPD or emergency appointment to issue a token.'
+                  : 'Try switching status filters or refreshing the queue.'}
+              </p>
+
+              {statusFilter !== 'ALL' && (
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('ALL')}
+                  className="mt-3 px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                >
+                  Show All Tokens
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500 uppercase">
+                    <th className="py-2 pr-3">Token</th>
+                    <th className="py-2 pr-3">Patient</th>
+                    <th className="py-2 pr-3">Doctor / Dept</th>
+                    <th className="py-2 pr-3">Time</th>
+                    <th className="py-2 pr-3">Priority</th>
+                    <th className="py-2 pr-3">Status</th>
+                    <th className="py-2 text-right">Action</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+
+                <tbody className="divide-y divide-slate-100">
+                  {filteredQueue.map((appointment) => (
+                    <tr
+                      key={appointment._id}
+                      className="hover:bg-slate-50/70"
+                    >
+                      <td className="py-2.5 pr-3">
+                        <div className="font-mono font-semibold text-slate-900">
+                          {appointment.tokenNumber}
+                        </div>
+                        <div className="text-[10px] text-slate-400 uppercase">
+                          {appointment.visitType}
+                        </div>
+                      </td>
+
+                      <td className="py-2.5 pr-3">
+                        <div className="font-semibold text-slate-900">
+                          {appointment.patientId?.fullName ?? '—'}
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-500">
+                          {appointment.patientId?.mrn ?? '—'}
+                        </div>
+                      </td>
+
+                      <td className="py-2.5 pr-3">
+                        <div className="text-slate-800">
+                          {appointment.doctorId?.fullName ?? '—'}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {appointment.departmentId?.name ??
+                            appointment.doctorId?.specialization ??
+                            'General'}
+                        </div>
+                      </td>
+
+                      <td className="py-2.5 pr-3 whitespace-nowrap">
+                        <div className="text-slate-800 font-medium">
+                          {appointment.slotLabel}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {formatDate(appointment.scheduledAt)}
+                        </div>
+                      </td>
+
+                      <td className="py-2.5 pr-3">
+                        <PriorityBadge priority={appointment.priority} />
+                      </td>
+
+                      <td className="py-2.5 pr-3">
+                        <StatusBadge value={appointment.status} />
+                      </td>
+
+                      <td className="py-2.5 text-right space-x-1.5 whitespace-nowrap">
+                        {appointment.status === 'SCHEDULED' && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={actionRow?.id === appointment._id}
+                              onClick={() => handleCheckIn(appointment)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-60 disabled:cursor-not-allowed text-white text-[11px] font-medium"
+                            >
+                              {actionRow?.id === appointment._id &&
+                                actionRow.type === 'check_in' && (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                )}
+
+                              {actionRow?.id === appointment._id &&
+                              actionRow.type === 'check_in'
+                                ? 'Checking In...'
+                                : 'Check In'}
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={actionRow?.id === appointment._id}
+                              onClick={() =>
+                                handleCancelAppointment(appointment)
+                              }
+                              className="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 disabled:opacity-60 disabled:cursor-not-allowed text-[11px] font-medium"
+                            >
+                              {actionRow?.id === appointment._id &&
+                              actionRow.type === 'cancel'
+                                ? 'Cancelling...'
+                                : 'Cancel'}
+                            </button>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
 
         <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <h3 className="text-sm font-semibold text-slate-900">
-              Patient Directory (
-              {careFilter === 'ALL'
-                ? patients.length
-                : patients.filter(
-                    (patient) => patient.careStatus === careFilter
-                  ).length}
-              )
+              Patient Directory ({filteredPatients.length})
             </h3>
 
             <select
@@ -500,12 +765,7 @@ export function ReceptionDashboard() {
           </div>
 
           <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
-            {(careFilter === 'ALL'
-              ? patients
-              : patients.filter(
-                  (patient) => patient.careStatus === careFilter
-                )
-            ).map((patient) => (
+            {filteredPatients.map((patient) => (
               <div
                 key={patient._id}
                 className="p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-2"
@@ -517,13 +777,21 @@ export function ReceptionDashboard() {
                       ({patient.mrn})
                     </span>
                   </div>
+
                   <div className="text-[11px] text-slate-500">
                     {patient.gender} • {patient.bloodGroup} • {patient.phone}
                   </div>
                 </div>
+
                 <StatusBadge value={patient.careStatus} />
               </div>
             ))}
+
+            {filteredPatients.length === 0 && (
+              <p className="text-center text-xs text-slate-500 py-6">
+                No patients found.
+              </p>
+            )}
           </div>
 
           <h4 className="text-xs font-semibold text-slate-700 uppercase tracking-wider mt-5 mb-2">
@@ -549,6 +817,7 @@ export function ReceptionDashboard() {
                   <span className="font-semibold text-teal-700">
                     {formatINR(doctor.consultationFeeMinor)}
                   </span>
+
                   <button
                     type="button"
                     onClick={() =>
@@ -589,6 +858,7 @@ export function ReceptionDashboard() {
                 Medical Record Number assigned automatically on submit
               </span>
             </div>
+
             <span className="font-mono font-semibold text-[11px] px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200">
               MRN-{String(1001 + patients.length).padStart(5, '0')} (Auto)
             </span>
@@ -604,6 +874,7 @@ export function ReceptionDashboard() {
             <label className="block text-xs font-medium text-slate-700 mb-1">
               Full Name *
             </label>
+
             <input
               required
               placeholder="e.g. Aarav Sharma"
@@ -624,12 +895,14 @@ export function ReceptionDashboard() {
                 <label className="text-xs font-medium text-slate-700">
                   Date of Birth *
                 </label>
+
                 {computeAgeLabel(patientForm.dateOfBirth) && (
                   <span className="text-[11px] font-medium text-teal-700">
                     {computeAgeLabel(patientForm.dateOfBirth)}
                   </span>
                 )}
               </div>
+
               <input
                 type="date"
                 required
@@ -648,6 +921,7 @@ export function ReceptionDashboard() {
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 Gender *
               </label>
+
               <select
                 value={patientForm.gender}
                 onChange={(event) =>
@@ -668,6 +942,7 @@ export function ReceptionDashboard() {
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 Blood Group *
               </label>
+
               <select
                 value={patientForm.bloodGroup}
                 onChange={(event) =>
@@ -694,6 +969,7 @@ export function ReceptionDashboard() {
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 Phone Number *
               </label>
+
               <input
                 type="tel"
                 required
@@ -713,6 +989,7 @@ export function ReceptionDashboard() {
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 Address / City *
               </label>
+
               <input
                 required
                 placeholder="Address / City"
@@ -735,6 +1012,7 @@ export function ReceptionDashboard() {
                 (comma-separated, optional)
               </span>
             </label>
+
             <input
               placeholder="e.g. Penicillin, Peanuts, Sulfa"
               value={patientForm.allergies}
@@ -766,6 +1044,7 @@ export function ReceptionDashboard() {
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 Emergency Contact *
               </label>
+
               <input
                 required
                 placeholder="Contact Name"
@@ -784,6 +1063,7 @@ export function ReceptionDashboard() {
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 Relation *
               </label>
+
               <input
                 required
                 placeholder="Relation"
@@ -802,6 +1082,7 @@ export function ReceptionDashboard() {
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 Emergency Phone *
               </label>
+
               <input
                 type="tel"
                 required
@@ -835,47 +1116,14 @@ export function ReceptionDashboard() {
         title="Book OPD / Emergency Appointment"
         onClose={() => setApptModal(false)}
       >
-        <form
-          onSubmit={async (event) => {
-            event.preventDefault();
-            setError('');
-
-            try {
-              const created = await apiRequest<AppointmentRecord>(
-                '/appointments',
-                {
-                  method: 'POST',
-                  body: JSON.stringify({
-                    ...apptForm,
-                    scheduledAt: new Date().toISOString(),
-                  }),
-                }
-              );
-
-              if (created?.tokenNumber) {
-                setQueueNotice({
-                  tokenNumber: created.tokenNumber,
-                  message: `Appointment booked${
-                    created.patientId?.fullName
-                      ? ` for ${created.patientId.fullName}`
-                      : ''
-                  } — generated token`,
-                });
-              }
-
-              setApptModal(false);
-              await load(query);
-            } catch (err) {
-              setError((err as Error).message);
-            }
-          }}
-          className="space-y-3"
-        >
+        <form onSubmit={handleBookAppointment} className="space-y-3">
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
               Patient
             </label>
+
             <select
+              required
               value={apptForm.patientId}
               onChange={(event) =>
                 setApptForm({
@@ -885,11 +1133,10 @@ export function ReceptionDashboard() {
               }
               className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
             >
+              <option value="">Select Patient</option>
+
               {patients.map((patient) => (
-                <option
-                  key={patient._id}
-                  value={patient._id}
-                >
+                <option key={patient._id} value={patient._id}>
                   {patient.fullName} ({patient.mrn})
                 </option>
               ))}
@@ -900,7 +1147,9 @@ export function ReceptionDashboard() {
             <label className="block text-xs font-medium text-slate-700 mb-1">
               Doctor
             </label>
+
             <select
+              required
               value={apptForm.doctorId}
               onChange={(event) =>
                 setApptForm({
@@ -910,6 +1159,8 @@ export function ReceptionDashboard() {
               }
               className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
             >
+              <option value="">Select Doctor</option>
+
               {doctors.map((doctor) => (
                 <option
                   key={doctor._id}
