@@ -5,7 +5,7 @@ export interface BillingInvoiceInput {
   departmentName: string;
   totalMinor: number;
   paidMinor: number;
-  status: 'UNPAID' | 'PARTIAL' | 'PAID' | 'REFUNDED';
+  status: 'DRAFT' | 'UNPAID' | 'PARTIAL' | 'PAID' | 'REFUNDED' | 'CANCELLED';
   dueDate: Date | string;
   createdAt: Date | string;
   payments: Array<{
@@ -308,4 +308,184 @@ export function validateRefundAmount(
     return { valid: false, reason: 'Refund amount exceeds refundable payment balance' };
   }
   return { valid: true };
+}
+
+export function computeClaimsDashboardMetrics(
+  claims: Array<{ status: string; claimedMinor: number; approvedMinor: number; settledMinor?: number }>
+) {
+  let draftClaims = 0;
+  let submittedClaims = 0;
+  let underReviewClaims = 0;
+  let approvedClaims = 0;
+  let rejectedClaims = 0;
+  let pendingSettlementMinor = 0;
+  let totalSettledMinor = 0;
+
+  for (const c of claims) {
+    if (c.status === 'DRAFT') draftClaims += 1;
+    else if (c.status === 'SUBMITTED') submittedClaims += 1;
+    else if (c.status === 'UNDER_REVIEW') underReviewClaims += 1;
+    else if (c.status === 'APPROVED' || c.status === 'PARTIALLY_APPROVED') {
+      approvedClaims += 1;
+      pendingSettlementMinor += Math.max(0, c.approvedMinor - (c.settledMinor ?? 0));
+    } else if (c.status === 'REJECTED') rejectedClaims += 1;
+    else if (c.status === 'SETTLED') {
+      approvedClaims += 1;
+      totalSettledMinor += c.settledMinor ?? c.approvedMinor;
+    }
+  }
+
+  return {
+    totalClaims: claims.length,
+    draftClaims,
+    submittedClaims,
+    underReviewClaims,
+    approvedClaims,
+    rejectedClaims,
+    pendingSettlementMinor,
+    totalSettledMinor,
+  };
+}
+
+export interface AnalyticsInvoiceInput extends BillingInvoiceInput {
+  items?: Array<{
+    category: string;
+    totalMinor: number;
+  }>;
+}
+
+export function computeFinancialAnalytics(
+  invoices: AnalyticsInvoiceInput[],
+  claims: Array<{ status: string; claimedMinor: number; approvedMinor: number; settledMinor?: number; createdAt?: Date | string }>,
+  opts: { dateFrom?: Date; dateTo?: Date; now?: Date } = {}
+) {
+  const now = opts.now ?? new Date();
+  const todayStart = startOfDayUTC(now);
+  const weekStart = new Date(todayStart.getTime() - 6 * 86400_000);
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const yearStart = new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
+
+  const inRange = (d: Date) => {
+    if (opts.dateFrom && d < opts.dateFrom) return false;
+    if (opts.dateTo && d > opts.dateTo) return false;
+    return true;
+  };
+
+  let totalRevenueMinor = 0;
+  let dailyRevenueMinor = 0;
+  let weeklyRevenueMinor = 0;
+  let monthlyRevenueMinor = 0;
+  let annualRevenueMinor = 0;
+  let totalOutstandingMinor = 0;
+  let totalRefundsMinor = 0;
+  let insuranceRevenueMinor = 0;
+  let outstandingInvoicesCount = 0;
+  let overdueInvoicesCount = 0;
+
+  const deptMap = new Map<string, number>();
+  const categoryMap = new Map<string, number>();
+  const methodMap = new Map<string, { count: number; collectedMinor: number; refundedMinor: number; failedCount: number }>();
+  const patientOutstandingMap = new Map<string, { patientName: string; outstandingMinor: number; invoiceCount: number }>();
+
+  for (const inv of invoices) {
+    const createdAt = toDate(inv.createdAt);
+    if (!inRange(createdAt)) continue;
+
+    if (inv.status !== 'REFUNDED' && inv.status !== 'CANCELLED' && inv.status !== 'DRAFT') {
+      const balance = Math.max(0, inv.totalMinor - inv.paidMinor);
+      totalOutstandingMinor += balance;
+      if (balance > 0) {
+        outstandingInvoicesCount += 1;
+        if (toDate(inv.dueDate) < todayStart) overdueInvoicesCount += 1;
+        const existing = patientOutstandingMap.get(inv.patientName) ?? {
+          patientName: inv.patientName,
+          outstandingMinor: 0,
+          invoiceCount: 0,
+        };
+        existing.outstandingMinor += balance;
+        existing.invoiceCount += 1;
+        patientOutstandingMap.set(inv.patientName, existing);
+      }
+
+      deptMap.set(inv.departmentName, (deptMap.get(inv.departmentName) ?? 0) + inv.totalMinor);
+      for (const item of inv.items ?? []) {
+        categoryMap.set(item.category, (categoryMap.get(item.category) ?? 0) + item.totalMinor);
+      }
+    }
+
+    for (const p of inv.payments ?? []) {
+      const pAny = p as unknown as { status?: string; refundedMinor?: number };
+      const paidAt = toDate(p.paidAt);
+      const refunded = pAny.refundedMinor ?? 0;
+      totalRefundsMinor += refunded;
+
+      const mStats = methodMap.get(p.method) ?? { count: 0, collectedMinor: 0, refundedMinor: 0, failedCount: 0 };
+      mStats.count += 1;
+      mStats.refundedMinor += refunded;
+      if (pAny.status === 'FAILED') {
+        mStats.failedCount += 1;
+      } else if (inv.status !== 'REFUNDED' && inv.status !== 'CANCELLED') {
+        mStats.collectedMinor += p.amountMinor;
+        totalRevenueMinor += p.amountMinor;
+        if (paidAt >= todayStart) dailyRevenueMinor += p.amountMinor;
+        if (paidAt >= weekStart) weeklyRevenueMinor += p.amountMinor;
+        if (paidAt >= monthStart) monthlyRevenueMinor += p.amountMinor;
+        if (paidAt >= yearStart) annualRevenueMinor += p.amountMinor;
+        if (p.method === 'INSURANCE') insuranceRevenueMinor += p.amountMinor;
+      }
+      methodMap.set(p.method, mStats);
+    }
+  }
+
+  const claimMetrics = computeClaimsDashboardMetrics(claims);
+
+  return {
+    kpis: {
+      totalRevenueMinor,
+      dailyRevenueMinor,
+      weeklyRevenueMinor,
+      monthlyRevenueMinor,
+      annualRevenueMinor,
+      totalOutstandingMinor,
+      totalRefundsMinor,
+      insuranceRevenueMinor,
+      pendingInsuranceSettlementMinor: claimMetrics.pendingSettlementMinor,
+      outstandingInvoicesCount,
+      overdueInvoicesCount,
+    },
+    departmentRevenue: Array.from(deptMap.entries()).map(([department, amountMinor]) => ({ department, amountMinor })),
+    categoryRevenue: Array.from(categoryMap.entries()).map(([category, amountMinor]) => ({ category, amountMinor })),
+    paymentMethods: Array.from(methodMap.entries()).map(([method, stats]) => ({ method, ...stats })),
+    patientOutstanding: Array.from(patientOutstandingMap.values()).sort((a, b) => b.outstandingMinor - a.outstandingMinor),
+    insuranceAnalytics: claimMetrics,
+  };
+}
+
+export function generateFinancialReportCsv(
+  analytics: ReturnType<typeof computeFinancialAnalytics>,
+  dateRangeLabel: string
+): string {
+  const rows: string[] = [
+    'MedCore HMS - Financial Analytics Report',
+    `Date Range,${dateRangeLabel}`,
+    `Generated At,${new Date().toISOString()}`,
+    '',
+    'Metric,Amount (INR)',
+    `Total Revenue,${(analytics.kpis.totalRevenueMinor / 100).toFixed(2)}`,
+    `Daily Revenue,${(analytics.kpis.dailyRevenueMinor / 100).toFixed(2)}`,
+    `Weekly Revenue,${(analytics.kpis.weeklyRevenueMinor / 100).toFixed(2)}`,
+    `Monthly Revenue,${(analytics.kpis.monthlyRevenueMinor / 100).toFixed(2)}`,
+    `Annual Revenue,${(analytics.kpis.annualRevenueMinor / 100).toFixed(2)}`,
+    `Total Outstanding,${(analytics.kpis.totalOutstandingMinor / 100).toFixed(2)}`,
+    `Total Refunds,${(analytics.kpis.totalRefundsMinor / 100).toFixed(2)}`,
+    '',
+    'Department,Billed Amount (INR)',
+    ...analytics.departmentRevenue.map((d) => `"${d.department}",${(d.amountMinor / 100).toFixed(2)}`),
+    '',
+    'Payment Method,Count,Collected (INR),Refunded (INR)',
+    ...analytics.paymentMethods.map(
+      (m) => `${m.method},${m.count},${(m.collectedMinor / 100).toFixed(2)},${(m.refundedMinor / 100).toFixed(2)}`
+    ),
+  ];
+  return rows.join('\n');
 }

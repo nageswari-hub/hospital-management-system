@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { computeFinancialAnalytics, generateFinancialReportCsv } from '../utils/billingMetrics.js';
 import { generateReceiptPdfBuffer } from '../utils/invoicePdf.js';
 import { validatePaymentAmount, validateRefundAmount } from '../utils/billingMetrics.js';
 import { z } from 'zod';
@@ -124,6 +125,126 @@ billingRouter.get(
         recentInvoices,
       },
     });
+  })
+);
+
+const analyticsQuerySchema = z.object({
+  dateFrom: z.string().optional(),
+  dateTo: z.string().optional(),
+  format: z.enum(['pdf', 'csv', 'excel']).optional(),
+});
+
+billingRouter.get(
+  '/analytics',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING'),
+  asyncHandler(async (req, res) => {
+    const parsed = analyticsQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      throw new ApiError(400, 'INVALID_QUERY', 'Invalid analytics query parameters');
+    }
+
+    const dateFrom = parsed.data.dateFrom ? new Date(parsed.data.dateFrom) : undefined;
+    const dateTo = parsed.data.dateTo ? new Date(parsed.data.dateTo) : undefined;
+    if (dateTo) dateTo.setHours(23, 59, 59, 999);
+
+    const [invoices, claims] = await Promise.all([
+      Invoice.find().populate('patientId', 'fullName mrn').lean(),
+      InsuranceClaim.find().select('status claimedMinor approvedMinor settledMinor createdAt').lean(),
+    ]);
+
+    const normalized = invoices.map((inv) => {
+      const patient = inv.patientId as unknown as { fullName?: string } | null;
+      return {
+        _id: String(inv._id),
+        invoiceNumber: inv.invoiceNumber,
+        patientName: patient?.fullName ?? 'Unknown Patient',
+        departmentName: inv.departmentName,
+        totalMinor: inv.totalMinor,
+        paidMinor: inv.paidMinor,
+        status: inv.status,
+        dueDate: inv.dueDate,
+        createdAt: (inv as unknown as { createdAt?: Date }).createdAt ?? inv.dueDate,
+        payments: inv.payments ?? [],
+        items: inv.items ?? [],
+      };
+    });
+
+    const analytics = computeFinancialAnalytics(normalized, claims, { dateFrom, dateTo });
+    res.json({ data: analytics });
+  })
+);
+
+billingRouter.get(
+  '/analytics/export',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING'),
+  asyncHandler(async (req, res) => {
+    const parsed = analyticsQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      throw new ApiError(400, 'INVALID_QUERY', 'Invalid export query parameters');
+    }
+
+    const format = parsed.data.format ?? 'csv';
+    const dateFrom = parsed.data.dateFrom ? new Date(parsed.data.dateFrom) : undefined;
+    const dateTo = parsed.data.dateTo ? new Date(parsed.data.dateTo) : undefined;
+    if (dateTo) dateTo.setHours(23, 59, 59, 999);
+
+    const [invoices, claims] = await Promise.all([
+      Invoice.find().populate('patientId', 'fullName mrn').lean(),
+      InsuranceClaim.find().select('status claimedMinor approvedMinor settledMinor createdAt').lean(),
+    ]);
+
+    const normalized = invoices.map((inv) => {
+      const patient = inv.patientId as unknown as { fullName?: string } | null;
+      return {
+        _id: String(inv._id),
+        invoiceNumber: inv.invoiceNumber,
+        patientName: patient?.fullName ?? 'Unknown Patient',
+        departmentName: inv.departmentName,
+        totalMinor: inv.totalMinor,
+        paidMinor: inv.paidMinor,
+        status: inv.status,
+        dueDate: inv.dueDate,
+        createdAt: (inv as unknown as { createdAt?: Date }).createdAt ?? inv.dueDate,
+        payments: inv.payments ?? [],
+        items: inv.items ?? [],
+      };
+    });
+
+    const analytics = computeFinancialAnalytics(normalized, claims, { dateFrom, dateTo });
+    const rangeLabel = `${parsed.data.dateFrom || 'All Time'} to ${parsed.data.dateTo || 'Present'}`;
+    const csv = generateFinancialReportCsv(analytics, rangeLabel);
+
+    if (format === 'excel') {
+      res.setHeader('Content-Type', 'application/vnd.ms-excel; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="medcore-financial-report.xls"');
+      res.send(`\uFEFF${csv}`);
+      return;
+    }
+
+    if (format === 'pdf') {
+      const pdf = generateReceiptPdfBuffer({
+        receiptNumber: 'FIN-RPT',
+        referenceId: rangeLabel,
+        invoiceNumber: `Invoices: ${analytics.kpis.outstandingInvoicesCount} open`,
+        patientName: 'MedCore HMS Financial Report',
+        patientMrn: `Total Rev: INR ${(analytics.kpis.totalRevenueMinor / 100).toFixed(2)}`,
+        method: 'ALL_METHODS',
+        amountMinor: analytics.kpis.totalRevenueMinor,
+        paidAt: new Date().toISOString(),
+        recordedByName: req.user?.fullName ?? 'Billing',
+        notes: `Outstanding: INR ${(analytics.kpis.totalOutstandingMinor / 100).toFixed(2)}`,
+      });
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', 'attachment; filename="medcore-financial-report.pdf"');
+      res.send(pdf);
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="medcore-financial-report.csv"');
+    res.send(csv);
   })
 );
 

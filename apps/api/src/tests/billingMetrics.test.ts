@@ -167,3 +167,55 @@ test('generateReceiptPdfBuffer produces a valid PDF 1.4 receipt', () => {
   assert.equal(text.includes('RCP-1001'), true);
   assert.equal(text.includes('%%EOF'), true);
 });
+
+import { computeFinancialAnalytics, generateFinancialReportCsv } from '../utils/billingMetrics.js';
+
+test('computeFinancialAnalytics calculates period revenue, departments, categories, and outstanding', () => {
+  const analytics = computeFinancialAnalytics(
+    [
+      {
+        _id: 'inv-a',
+        invoiceNumber: 'INV-05001',
+        patientName: 'Aarav Sharma',
+        departmentName: 'Cardiology',
+        totalMinor: 200000,
+        paidMinor: 150000,
+        status: 'PARTIAL',
+        dueDate: '2026-12-01T00:00:00.000Z',
+        createdAt: '2026-12-09T08:00:00.000Z',
+        items: [
+          { category: 'CONSULTATION', totalMinor: 100000 },
+          { category: 'LAB', totalMinor: 100000 },
+        ],
+        payments: [
+          {
+            method: 'UPI',
+            amountMinor: 150000,
+            referenceId: 'TXN-1',
+            paidAt: '2026-12-09T09:00:00.000Z',
+            recordedByName: 'Desk',
+          },
+        ],
+      },
+    ],
+    [{ status: 'APPROVED', claimedMinor: 100000, approvedMinor: 80000, settledMinor: 0 }],
+    { now: new Date('2026-12-09T10:00:00.000Z') }
+  );
+
+  assert.equal(analytics.kpis.totalRevenueMinor, 150000);
+  assert.equal(analytics.kpis.dailyRevenueMinor, 150000);
+  assert.equal(analytics.kpis.totalOutstandingMinor, 50000);
+  assert.equal(analytics.kpis.overdueInvoicesCount, 1);
+  assert.equal(analytics.departmentRevenue[0].department, 'Cardiology');
+  assert.equal(analytics.categoryRevenue.length, 2);
+  assert.equal(analytics.paymentMethods[0].method, 'UPI');
+  assert.equal(analytics.patientOutstanding[0].outstandingMinor, 50000);
+});
+
+test('generateFinancialReportCsv formats CSV with headers and totals', () => {
+  const analytics = computeFinancialAnalytics([], []);
+  const csv = generateFinancialReportCsv(analytics, '2026-12-01 to 2026-12-09');
+  assert.equal(csv.includes('MedCore HMS - Financial Analytics Report'), true);
+  assert.equal(csv.includes('2026-12-01 to 2026-12-09'), true);
+  assert.equal(csv.includes('Total Revenue'), true);
+});
