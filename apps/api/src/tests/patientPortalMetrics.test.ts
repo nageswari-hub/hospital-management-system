@@ -5,6 +5,7 @@ import {
   computeProfileCompletion,
   validateProfilePhoto,
   isSlotAvailable,
+  computeQueuePosition,
 } from '../utils/patientPortalMetrics.js';
 import { generatePrescriptionPdfBuffer } from '../utils/invoicePdf.js';
 
@@ -13,15 +14,40 @@ test('computePatientPortalSummary computes KPIs and chronological activities', (
   const res = computePatientPortalSummary(
     {
       appointments: [
-        { _id: 'a1', status: 'SCHEDULED', scheduledAt: '2026-12-10T10:00:00.000Z', visitType: 'OPD' },
-        { _id: 'a2', status: 'COMPLETED', scheduledAt: '2026-12-01T10:00:00.000Z', visitType: 'FOLLOW_UP' },
+        {
+          _id: 'a1',
+          status: 'SCHEDULED',
+          scheduledAt: '2026-12-10T10:00:00.000Z',
+          visitType: 'OPD',
+        },
+        {
+          _id: 'a2',
+          status: 'COMPLETED',
+          scheduledAt: '2026-12-01T10:00:00.000Z',
+          visitType: 'FOLLOW_UP',
+        },
       ],
       labOrders: [
-        { _id: 'l1', testName: 'CBC', sampleStatus: 'PROCESSING', createdAt: '2026-12-08T10:00:00.000Z' },
-        { _id: 'l2', testName: 'Lipid', sampleStatus: 'COMPLETED', createdAt: '2026-12-02T10:00:00.000Z' },
+        {
+          _id: 'l1',
+          testName: 'CBC',
+          sampleStatus: 'PROCESSING',
+          createdAt: '2026-12-08T10:00:00.000Z',
+        },
+        {
+          _id: 'l2',
+          testName: 'Lipid',
+          sampleStatus: 'COMPLETED',
+          createdAt: '2026-12-02T10:00:00.000Z',
+        },
       ],
       prescriptions: [
-        { _id: 'p1', rxNumber: 'RX-101', status: 'PENDING', createdAt: '2026-12-08T12:00:00.000Z' },
+        {
+          _id: 'p1',
+          rxNumber: 'RX-101',
+          status: 'PENDING',
+          createdAt: '2026-12-08T12:00:00.000Z',
+        },
       ],
       invoices: [
         {
@@ -32,7 +58,11 @@ test('computePatientPortalSummary computes KPIs and chronological activities', (
           status: 'PARTIAL',
           dueDate: '2026-12-15T00:00:00.000Z',
           payments: [
-            { amountMinor: 40000, paidAt: '2026-12-09T09:00:00.000Z', referenceId: 'TXN-1' },
+            {
+              amountMinor: 40000,
+              paidAt: '2026-12-09T09:00:00.000Z',
+              referenceId: 'TXN-1',
+            },
           ],
         },
       ],
@@ -48,6 +78,36 @@ test('computePatientPortalSummary computes KPIs and chronological activities', (
   assert.equal(res.kpis.outstandingBalanceMinor, 60000);
   assert.equal(res.activities.length, 6);
   assert.equal(res.activities[0].type, 'APPOINTMENT');
+});
+
+test('computeQueuePosition calculates serving token, patients ahead, and wait time', () => {
+  const queue = [
+    {
+      _id: 'a1',
+      tokenNumber: 'OPD-001',
+      status: 'IN_CONSULTATION',
+      scheduledAt: '2026-12-09T09:00:00.000Z',
+    },
+    {
+      _id: 'a2',
+      tokenNumber: 'OPD-002',
+      status: 'CHECKED_IN',
+      scheduledAt: '2026-12-09T09:15:00.000Z',
+    },
+    {
+      _id: 'a3',
+      tokenNumber: 'OPD-003',
+      status: 'SCHEDULED',
+      scheduledAt: '2026-12-09T09:30:00.000Z',
+    },
+  ];
+
+  const pos = computeQueuePosition(queue, 'a3', 10);
+
+  assert.equal(pos.currentlyServingToken, 'OPD-001');
+  assert.equal(pos.patientsAhead, 2);
+  assert.equal(pos.estimatedWaitMinutes, 20);
+  assert.equal(pos.totalInQueue, 3);
 });
 
 test('computeProfileCompletion calculates percentage and missing fields', () => {
@@ -120,6 +180,7 @@ test('generatePrescriptionPdfBuffer produces a valid PDF 1.4 prescription', () =
   });
 
   const text = buf.toString('utf8');
+
   assert.equal(text.startsWith('%PDF-1.4'), true);
   assert.equal(text.includes('RX-5001'), true);
   assert.equal(text.includes('%%EOF'), true);

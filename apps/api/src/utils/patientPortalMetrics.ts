@@ -136,6 +136,48 @@ export function computePatientPortalSummary(
   };
 }
 
+export function computeQueuePosition(
+  doctorAppointments: Array<{
+    _id: string;
+    tokenNumber: string;
+    status: string;
+    scheduledAt: string | Date;
+  }>,
+  targetApptId: string,
+  avgMinutesPerPatient = 12
+) {
+  const active = doctorAppointments
+    .filter(
+      (appointment) =>
+        appointment.status === 'SCHEDULED' ||
+        appointment.status === 'CHECKED_IN' ||
+        appointment.status === 'IN_CONSULTATION'
+    )
+    .sort(
+      (a, b) =>
+        new Date(a.scheduledAt).getTime() -
+        new Date(b.scheduledAt).getTime()
+    );
+
+  const serving =
+    active.find((appointment) => appointment.status === 'IN_CONSULTATION') ??
+    active.find((appointment) => appointment.status === 'CHECKED_IN') ??
+    null;
+
+  const index = active.findIndex(
+    (appointment) => String(appointment._id) === String(targetApptId)
+  );
+  const patientsAhead = index > 0 ? index : 0;
+  const estimatedWaitMinutes = patientsAhead * avgMinutesPerPatient;
+
+  return {
+    currentlyServingToken: serving?.tokenNumber ?? null,
+    patientsAhead,
+    estimatedWaitMinutes,
+    totalInQueue: active.length,
+  };
+}
+
 export function computeProfileCompletion(patient: {
   fullName?: string;
   phone?: string;
