@@ -1,10 +1,24 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { Calendar, CreditCard, FlaskConical, HeartPulse, Pill, Plus } from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  Activity,
+  Bell,
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  CreditCard,
+  FlaskConical,
+  HeartPulse,
+  Pill,
+  Plus,
+  Stethoscope,
+  User,
+} from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { KpiCard } from '../components/KpiCard';
 import { StatusBadge } from '../components/StatusBadge';
 import { Modal } from '../components/Modal';
-import { apiRequest, formatDate, formatINR } from '../lib/api';
+import { apiRequest, formatDate, formatDateTime, formatINR } from '../lib/api';
 import type {
   AppointmentRecord,
   DashboardOverview,
@@ -25,30 +39,62 @@ interface PortalData {
   invoices: InvoiceRecord[];
 }
 
-export function PatientDashboard() {
+export type PatientSection =
+  | 'overview'
+  | 'profile'
+  | 'appointments'
+  | 'queue'
+  | 'records'
+  | 'labs'
+  | 'prescriptions'
+  | 'billing'
+  | 'health'
+  | 'telemedicine'
+  | 'notifications'
+  | 'support'
+  | 'privacy';
+
+export function PatientDashboard({ section = 'overview' }: { section?: PatientSection }) {
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
   const [portal, setPortal] = useState<PortalData | null>(null);
   const [doctors, setDoctors] = useState<DoctorRecord[]>([]);
+  const [loading, setLoading] = useState(true);
   const [bookModal, setBookModal] = useState(false);
+  const [profileModal, setProfileModal] = useState(false);
   const [bookForm, setBookForm] = useState({ doctorId: '', slotLabel: '05:00 PM', reason: '' });
   const [error, setError] = useState('');
 
+  // Compact calendar state
+  const [calMonth, setCalMonth] = useState(() => {
+    const d = new Date();
+    return new Date(d.getFullYear(), d.getMonth(), 1);
+  });
+  const [selectedDay, setSelectedDay] = useState<number | null>(() => new Date().getDate());
+
   async function load() {
-    const [ov, data, docs] = await Promise.all([
-      apiRequest<DashboardOverview>('/dashboard/overview'),
-      apiRequest<PortalData>('/patients/my-portal'),
-      apiRequest<DoctorRecord[]>('/admin/doctors'),
-    ]);
-    setOverview(ov);
-    setPortal(data);
-    setDoctors(docs);
-    if (docs.length > 0 && !bookForm.doctorId) {
-      setBookForm((p) => ({ ...p, doctorId: docs[0]._id }));
+    setLoading(true);
+    setError('');
+    try {
+      const [ov, data, docs] = await Promise.all([
+        apiRequest<DashboardOverview>('/dashboard/overview'),
+        apiRequest<PortalData>('/patients/my-portal'),
+        apiRequest<DoctorRecord[]>('/admin/doctors'),
+      ]);
+      setOverview(ov);
+      setPortal(data);
+      setDoctors(docs);
+      if (docs.length > 0 && !bookForm.doctorId) {
+        setBookForm((p) => ({ ...p, doctorId: docs[0]._id }));
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
     }
   }
 
   useEffect(() => {
-    load().catch((e) => setError((e as Error).message));
+    load();
   }, []);
 
   async function handleBook(e: FormEvent) {
@@ -80,9 +126,101 @@ export function PatientDashboard() {
   }
 
   const latestVital = portal?.vitals[0];
-  const totalDue = (portal?.invoices ?? []).reduce(
-    (s, i) => s + Math.max(0, i.totalMinor - i.paidMinor),
-    0
+  const unpaidInvoices = (portal?.invoices ?? []).filter(
+    (i) => i.status !== 'PAID' && i.status !== 'CANCELLED' && i.status !== 'REFUNDED' && i.totalMinor - i.paidMinor > 0
+  );
+  const totalDue = unpaidInvoices.reduce((s, i) => s + Math.max(0, i.totalMinor - i.paidMinor), 0);
+
+  const upcomingAppointments = useMemo(
+    () =>
+      (portal?.appointments ?? []).filter(
+        (a) => a.status === 'SCHEDULED' || a.status === 'CHECKED_IN' || a.status === 'IN_CONSULTATION'
+      ),
+    [portal?.appointments]
+  );
+
+  const totalConsultations = (portal?.appointments ?? []).filter((a) => a.status === 'COMPLETED').length;
+  const pendingLabReports = (portal?.labOrders ?? []).filter((l) => l.sampleStatus !== 'COMPLETED').length;
+  const activePrescriptions = (portal?.prescriptions ?? []).filter((p) => p.status === 'PENDING').length;
+
+  const activities = useMemo(() => {
+    if (!portal) return [];
+    const list: Array<{ id: string; type: string; title: string; date: string }> = [];
+    for (const a of portal.appointments.slice(0, 4)) {
+      list.push({
+        id: `a-${a._id}`,
+        type: 'APPOINTMENT',
+        title: `${a.visitType} with Dr. ${a.doctorId?.fullName ?? 'Doctor'} (${a.status})`,
+        date: a.scheduledAt,
+      });
+    }
+    for (const l of portal.labOrders.slice(0, 4)) {
+      list.push({
+        id: `l-${l._id}`,
+        type: 'LAB',
+        title: `Lab: ${l.testName} (${l.sampleStatus})`,
+        date: l.createdAt,
+      });
+    }
+    for (const rx of portal.prescriptions.slice(0, 4)) {
+      list.push({
+        id: `rx-${rx._id}`,
+        type: 'PRESCRIPTION',
+        title: `Prescription ${rx.rxNumber} (${rx.status})`,
+        date: rx.createdAt,
+      });
+    }
+    for (const inv of portal.invoices) {
+      for (const p of inv.payments ?? []) {
+        list.push({
+          id: `p-${p.referenceId}`,
+          type: 'PAYMENT',
+          title: `Paid ${formatINR(p.amountMinor)} for ${inv.invoiceNumber}`,
+          date: p.paidAt,
+        });
+      }
+    }
+    return list.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 7);
+  }, [portal]);
+
+  const notifications = useMemo(() => {
+    const items: Array<{ id: string; title: string; detail: string; unread: boolean }> = [];
+    for (const a of upcomingAppointments.slice(0, 2)) {
+      items.push({
+        id: `na-${a._id}`,
+        title: 'Upcoming Appointment',
+        detail: `${formatDate(a.scheduledAt)} at ${a.slotLabel} with Dr. ${a.doctorId?.fullName ?? ''}`,
+        unread: true,
+      });
+    }
+    if (pendingLabReports > 0) {
+      items.push({
+        id: 'nl-pending',
+        title: 'Lab Reports in Progress',
+        detail: `${pendingLabReports} diagnostic report(s) are being processed.`,
+        unread: true,
+      });
+    }
+    if (totalDue > 0) {
+      items.push({
+        id: 'np-due',
+        title: 'Payment Reminder',
+        detail: `Outstanding balance of ${formatINR(totalDue)} across ${unpaidInvoices.length} invoice(s).`,
+        unread: true,
+      });
+    }
+    return items;
+  }, [upcomingAppointments, pendingLabReports, totalDue, unpaidInvoices.length]);
+
+  const daysInMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 0).getDate();
+  const firstWeekday = calMonth.getDay();
+  const apptDays = new Set(
+    (portal?.appointments ?? [])
+      .filter((a) => {
+        const d = new Date(a.scheduledAt);
+        return d.getFullYear() === calMonth.getFullYear() && d.getMonth() === calMonth.getMonth();
+      })
+      .map((a) => new Date(a.scheduledAt).getDate())
   );
 
   return (
@@ -95,158 +233,258 @@ export function PatientDashboard() {
       }
       dbStatus={overview?.dbStatus}
     >
+      {section !== 'overview' ? (
+        <div className="bg-white rounded-xl border border-slate-200 p-8 text-center space-y-2 shadow-xs">
+          <h3 className="text-base font-semibold text-slate-900 capitalize">
+            {section.replace('-', ' ')} Module
+          </h3>
+          <p className="text-xs text-slate-500">
+            This Patient Portal module is routed and ready for implementation in its dedicated feature branch.
+          </p>
+        </div>
+      ) : (
+        <>
       {error && (
         <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs">
           {error} (Note: Switch to the Patient role from the sidebar to view Arjun Reddy&apos;s patient portal.)
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <KpiCard
-          title="My Appointments"
-          value={portal?.appointments.length ?? 0}
-          icon={Calendar}
-          tone="teal"
-        />
-        <KpiCard
-          title="Lab Reports"
-          value={portal?.labOrders.length ?? 0}
-          icon={FlaskConical}
-          tone="indigo"
-        />
-        <KpiCard
-          title="Prescriptions"
-          value={portal?.prescriptions.length ?? 0}
-          icon={Pill}
-          tone="navy"
-        />
-        <KpiCard
-          title="Outstanding Balance"
-          value={formatINR(totalDue)}
-          icon={CreditCard}
-          tone="rose"
-        />
-      </div>
-
-      {/* Latest Vitals Banner & Book CTA */}
-      <div className="bg-white rounded-xl border border-slate-200 p-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <div className="p-3 rounded-xl bg-rose-50 text-rose-600">
-            <HeartPulse className="w-6 h-6" />
+      {/* Welcome Header & Quick Actions */}
+      <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
+          <div className="w-12 h-12 rounded-2xl bg-teal-600 text-white flex items-center justify-center shrink-0">
+            <User className="w-6 h-6" />
           </div>
           <div>
-            <h3 className="text-sm font-semibold text-slate-900">Latest Recorded Vitals</h3>
-            {latestVital ? (
-              <p className="text-xs text-slate-600 mt-0.5">
-                BP <strong>{latestVital.bpSystolic}/{latestVital.bpDiastolic}</strong> mmHg • HR{' '}
-                <strong>{latestVital.heartRate}</strong> bpm • SpO2{' '}
-                <strong className="text-teal-700">{latestVital.spo2}%</strong> • Temp{' '}
-                <strong>{latestVital.temperatureC}°C</strong>
-              </p>
-            ) : (
-              <p className="text-xs text-slate-500">No vitals recorded yet</p>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-bold text-slate-900">
+                Welcome back{portal ? `, ${portal.patient.fullName}` : ''}
+              </h2>
+              {portal && <StatusBadge value={portal.patient.careStatus} />}
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {portal ? `MRN: ${portal.patient.mrn} • Phone: ${portal.patient.phone}` : 'Loading patient profile...'}
+            </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => setBookModal(true)}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold"
-        >
-          <Plus className="w-4 h-4" /> Book Doctor Appointment
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setBookModal(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold"
+          >
+            <Plus className="w-3.5 h-3.5" /> Book Appointment
+          </button>
+          <button
+            type="button"
+            onClick={() => setProfileModal(true)}
+            className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            My Profile
+          </button>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {/* Appointments & Prescriptions */}
-        <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
-          <h3 className="text-sm font-semibold text-slate-900">My Appointments</h3>
-          <div className="space-y-2.5">
-            {(portal?.appointments ?? []).map((a) => (
-              <div key={a._id} className="p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-2 text-xs">
-                <div>
-                  <div className="font-semibold text-slate-900">
-                    {a.doctorId?.fullName} ({a.departmentId?.name})
-                  </div>
-                  <div className="text-slate-500">
-                    {a.tokenNumber} • {a.slotLabel} • {a.reason}
-                  </div>
-                </div>
-                <StatusBadge value={a.status} />
-              </div>
-            ))}
-          </div>
+      {/* 6 KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <KpiCard title="Upcoming Appointments" value={loading ? '—' : upcomingAppointments.length} icon={Calendar} tone="teal" />
+        <KpiCard title="Total Consultations" value={loading ? '—' : totalConsultations} icon={Stethoscope} tone="navy" />
+        <KpiCard title="Pending Lab Reports" value={loading ? '—' : pendingLabReports} icon={FlaskConical} tone="amber" />
+        <KpiCard title="Active Prescriptions" value={loading ? '—' : activePrescriptions} icon={Pill} tone="indigo" />
+        <KpiCard title="Pending Payments" value={loading ? '—' : unpaidInvoices.length} icon={CreditCard} tone="purple" />
+        <KpiCard title="Outstanding Balance" value={loading ? '—' : formatINR(totalDue)} icon={HeartPulse} tone="rose" />
+      </div>
 
-          <h3 className="text-sm font-semibold text-slate-900 pt-2">My Prescriptions</h3>
-          <div className="space-y-2.5">
-            {(portal?.prescriptions ?? []).map((rx) => (
-              <div key={rx._id} className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono font-bold">{rx.rxNumber}</span>
-                  <StatusBadge value={rx.status} />
-                </div>
-                <div className="mt-1.5 space-y-1">
-                  {rx.items.map((item, i) => (
-                    <div key={i} className="text-slate-700">
-                      • <strong>{item.medicineName}</strong> ({item.dosage}, {item.frequency}) — Qty {item.quantity}
+      {/* Upcoming Appointments & Compact Calendar */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
+          <h3 className="text-sm font-semibold text-slate-900 mb-3">Upcoming Appointments</h3>
+          {upcomingAppointments.length === 0 ? (
+            <p className="text-xs text-slate-400 py-8 text-center">No upcoming appointments scheduled</p>
+          ) : (
+            <div className="space-y-2.5">
+              {upcomingAppointments.map((a) => (
+                <div key={a._id} className="p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-900">
+                      Dr. {a.doctorId?.fullName} • {a.doctorId?.specialization}
                     </div>
-                  ))}
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      {formatDate(a.scheduledAt)} at {a.slotLabel} • {a.departmentId?.name ?? 'OPD'} • {a.visitType}
+                    </div>
+                  </div>
+                  <StatusBadge value={a.status} />
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* Lab Reports & Invoices */}
-        <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
-          <h3 className="text-sm font-semibold text-slate-900">My Diagnostic Lab Reports</h3>
-          <div className="space-y-2.5">
-            {(portal?.labOrders ?? []).map((lab) => (
-              <div key={lab._id} className="p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-2 text-xs">
-                <div>
-                  <div className="font-semibold text-slate-900">{lab.testName}</div>
-                  <div className="text-slate-500">
-                    {lab.orderCode} •{' '}
-                    {lab.resultValue ? `Result: ${lab.resultValue} ${lab.unit ?? ''}` : lab.sampleStatus}
-                  </div>
-                </div>
-                <StatusBadge value={lab.flag} />
-              </div>
-            ))}
+        <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-sm font-semibold text-slate-900">
+              {calMonth.toLocaleString('en-US', { month: 'long', year: 'numeric' })}
+            </h3>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-label="Previous month"
+                onClick={() => setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1))}
+                className="p-1 rounded border border-slate-200 hover:bg-slate-50"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Next month"
+                onClick={() => setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1))}
+                className="p-1 rounded border border-slate-200 hover:bg-slate-50"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
-
-          <h3 className="text-sm font-semibold text-slate-900 pt-2">My Invoices & Online Payment</h3>
-          <div className="space-y-2.5">
-            {(portal?.invoices ?? []).map((inv) => {
-              const due = Math.max(0, inv.totalMinor - inv.paidMinor);
+          <div className="grid grid-cols-7 gap-1 text-center text-[11px] text-slate-400 mb-1">
+            {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((d) => <div key={d}>{d}</div>)}
+          </div>
+          <div className="grid grid-cols-7 gap-1 text-center text-xs">
+            {Array.from({ length: firstWeekday }).map((_, i) => <div key={`e-${i}`} />)}
+            {Array.from({ length: daysInMonth }).map((_, idx) => {
+              const day = idx + 1;
+              const hasAppt = apptDays.has(day);
+              const isSelected = selectedDay === day;
               return (
-                <div key={inv._id} className="p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-2 text-xs">
-                  <div>
-                    <div className="font-mono font-bold text-slate-900">{inv.invoiceNumber}</div>
-                    <div className="text-slate-500">
-                      Total {formatINR(inv.totalMinor)} • Paid {formatINR(inv.paidMinor)} • Due {formatDate(inv.dueDate)}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <StatusBadge value={inv.status} />
-                    {due > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => handlePayOnline(inv)}
-                        className="px-2.5 py-1 rounded-lg bg-teal-600 text-white font-semibold"
-                      >
-                        Pay {formatINR(due)}
-                      </button>
-                    )}
-                  </div>
-                </div>
+                <button
+                  key={day}
+                  type="button"
+                  onClick={() => setSelectedDay(day)}
+                  className={`py-1.5 rounded-lg relative ${
+                    isSelected ? 'bg-teal-600 text-white font-semibold' : 'hover:bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  {day}
+                  {hasAppt && (
+                    <span className={`w-1.5 h-1.5 rounded-full absolute bottom-0.5 left-1/2 -translate-x-1/2 ${isSelected ? 'bg-white' : 'bg-teal-500'}`} />
+                  )}
+                </button>
               );
             })}
           </div>
         </div>
       </div>
 
-      <Modal open={bookModal} title="Book New Appointment" onClose={() => setBookModal(false)}>
+      {/* Health Summary, Recent Activities & Notifications */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="lg:col-span-4 bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-3">
+          <div className="flex items-center gap-2">
+            <Activity className="w-4 h-4 text-teal-600" />
+            <h3 className="text-sm font-semibold text-slate-900">Health Summary</h3>
+          </div>
+          <div className="text-xs space-y-2">
+            <div className="flex justify-between"><span className="text-slate-500">Blood Group</span><span className="font-semibold">{portal?.patient.bloodGroup ?? '—'}</span></div>
+            <div className="flex justify-between"><span className="text-slate-500">Allergies</span><span className="font-semibold">{portal?.patient.allergies?.length ? portal.patient.allergies.join(', ') : 'None recorded'}</span></div>
+            <div className="flex justify-between">
+              <span className="text-slate-500">Latest BP / SpO2</span>
+              <span className="font-semibold">
+                {latestVital ? `${latestVital.bpSystolic}/${latestVital.bpDiastolic} • ${latestVital.spo2}%` : 'No vitals yet'}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="lg:col-span-4 bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
+          <div className="flex items-center gap-2 mb-3">
+            <Clock className="w-4 h-4 text-purple-600" />
+            <h3 className="text-sm font-semibold text-slate-900">Recent Activities</h3>
+          </div>
+          {activities.length === 0 ? (
+            <p className="text-xs text-slate-400 py-6 text-center">No recent activity</p>
+          ) : (
+            <div className="space-y-2 text-xs">
+              {activities.map((act) => (
+                <div key={act.id} className="flex justify-between gap-2 border-b border-slate-100 pb-1.5">
+                  <span className="text-slate-700 truncate">{act.title}</span>
+                  <span className="text-[11px] text-slate-400 shrink-0">{formatDate(act.date)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="lg:col-span-4 bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
+          <div className="flex items-center gap-2 mb-3">
+            <Bell className="w-4 h-4 text-amber-500" />
+            <h3 className="text-sm font-semibold text-slate-900">Notifications</h3>
+          </div>
+          {notifications.length === 0 ? (
+            <p className="text-xs text-slate-400 py-6 text-center">You are all caught up</p>
+          ) : (
+            <div className="space-y-2 text-xs">
+              {notifications.map((n) => (
+                <div key={n.id} className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <div className="font-semibold text-slate-900">{n.title}</div>
+                  <div className="text-[11px] text-slate-600">{n.detail}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Invoices */}
+      <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
+        <h3 className="text-sm font-semibold text-slate-900 mb-3">My Invoices & Online Payments</h3>
+        {(portal?.invoices ?? []).length === 0 ? (
+          <p className="text-xs text-slate-400 py-6 text-center">No invoices found</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-slate-500 uppercase">
+                  <th className="py-2 pr-3">Invoice</th>
+                  <th className="py-2 pr-3">Department</th>
+                  <th className="py-2 pr-3">Total</th>
+                  <th className="py-2 pr-3">Paid</th>
+                  <th className="py-2 pr-3">Status</th>
+                  <th className="py-2 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {(portal?.invoices ?? []).map((inv) => {
+                  const due = Math.max(0, inv.totalMinor - inv.paidMinor);
+                  return (
+                    <tr key={inv._id}>
+                      <td className="py-2 pr-3 font-mono font-semibold">{inv.invoiceNumber}</td>
+                      <td className="py-2 pr-3">{inv.departmentName}</td>
+                      <td className="py-2 pr-3 font-semibold">{formatINR(inv.totalMinor)}</td>
+                      <td className="py-2 pr-3 text-teal-700 font-semibold">{formatINR(inv.paidMinor)}</td>
+                      <td className="py-2 pr-3"><StatusBadge value={inv.status} /></td>
+                      <td className="py-2 text-right">
+                        {due > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handlePayOnline(inv)}
+                            className="px-2.5 py-1 rounded-lg bg-teal-600 text-white text-[11px] font-semibold"
+                          >
+                            Pay {formatINR(due)}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+        </>
+      )}
+
+      {/* Book Appointment Modal */}
+      <Modal open={bookModal} title="Book New OPD Appointment" onClose={() => setBookModal(false)}>
         <form onSubmit={handleBook} className="space-y-3">
           <select
             value={bookForm.doctorId}
@@ -254,9 +492,7 @@ export function PatientDashboard() {
             className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
           >
             {doctors.map((d) => (
-              <option key={d._id} value={d._id}>
-                {d.fullName} — {d.specialization} ({formatINR(d.consultationFeeMinor)})
-              </option>
+              <option key={d._id} value={d._id}>Dr. {d.fullName} ({d.specialization})</option>
             ))}
           </select>
           <input
@@ -266,9 +502,10 @@ export function PatientDashboard() {
             onChange={(e) => setBookForm({ ...bookForm, slotLabel: e.target.value })}
             className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
           />
-          <input
+          <textarea
             required
-            placeholder="Reason / Symptoms"
+            rows={2}
+            placeholder="Reason for visit..."
             value={bookForm.reason}
             onChange={(e) => setBookForm({ ...bookForm, reason: e.target.value })}
             className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
@@ -277,6 +514,20 @@ export function PatientDashboard() {
             Confirm Booking
           </button>
         </form>
+      </Modal>
+
+      {/* Profile Modal */}
+      <Modal open={profileModal} title="Patient Profile" onClose={() => setProfileModal(false)}>
+        {portal && (
+          <div className="space-y-2 text-xs">
+            <div className="flex justify-between"><span className="text-slate-500">Full Name</span><span className="font-semibold">{portal.patient.fullName}</span></div>
+            <div className="flex justify-between"><span className="text-slate-500">MRN</span><span className="font-mono font-semibold">{portal.patient.mrn}</span></div>
+            <div className="flex justify-between"><span className="text-slate-500">Phone</span><span>{portal.patient.phone}</span></div>
+            <div className="flex justify-between"><span className="text-slate-500">Blood Group</span><span>{portal.patient.bloodGroup}</span></div>
+            <div className="flex justify-between"><span className="text-slate-500">Address</span><span>{portal.patient.address}</span></div>
+            <div className="text-[11px] text-slate-400 pt-2">Last updated: {formatDateTime(latestVital?.createdAt)}</div>
+          </div>
+        )}
       </Modal>
     </AppShell>
   );
