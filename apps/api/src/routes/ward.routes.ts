@@ -16,16 +16,27 @@ const admitSchema = z.object({
   assignedNurseName: z.string().optional(),
 });
 
-const vitalsSchema = z.object({
-  patientId: z.string().min(10),
-  bpSystolic: z.number().min(40).max(300),
-  bpDiastolic: z.number().min(20).max(200),
-  heartRate: z.number().min(20).max(250),
+const baseVitalsSchema = z.object({
+  patientId: z.string().trim().min(1, 'patientId is required'),
+  systolicBP: z.number().min(50).max(260),
+  diastolicBP: z.number().min(30).max(160),
+  heartRate: z.number().min(25).max(240),
   spo2: z.number().min(50).max(100),
-  temperatureC: z.number().min(30).max(45),
-  respiratoryRate: z.number().min(5).max(60),
-  notes: z.string().optional(),
+  temperature: z.number().min(30).max(45),
+  respiratoryRate: z.number().min(5).max(60).optional(),
+  notes: z.string().trim().optional(),
 });
+
+const vitalsSchema = z.preprocess((raw) => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const body = raw as Record<string, unknown>;
+  return {
+    ...body,
+    systolicBP: body.systolicBP ?? body.bpSystolic,
+    diastolicBP: body.diastolicBP ?? body.bpDiastolic,
+    temperature: body.temperature ?? body.temperatureC,
+  };
+}, baseVitalsSchema);
 
 wardRouter.get(
   '/beds',
@@ -204,6 +215,13 @@ wardRouter.post(
   asyncHandler(async (req, res) => {
     const vital = await VitalRecord.create({
       ...req.body,
+      bpSystolic: req.body.systolicBP,
+      bpDiastolic: req.body.diastolicBP,
+      temperatureC: req.body.temperature,
+      recordedBy:
+        req.user?.userId && mongoose.isValidObjectId(req.user.userId)
+          ? req.user.userId
+          : undefined,
       recordedByName: req.user?.fullName ?? 'Nurse',
     });
 
@@ -214,7 +232,7 @@ wardRouter.post(
       action: 'RECORD_VITALS',
       entityType: 'VitalRecord',
       entityId: String(vital._id),
-      summary: `Recorded vitals (BP ${vital.bpSystolic}/${vital.bpDiastolic}, SpO2 ${vital.spo2}%)`,
+      summary: `Recorded vitals (BP ${vital.systolicBP}/${vital.diastolicBP}, SpO2 ${vital.spo2}%)`,
     });
 
     res.status(201).json({ data: vital });
