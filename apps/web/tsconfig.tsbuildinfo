@@ -13,6 +13,7 @@
     "./src/components/modal.tsx",
     "./src/components/patientappointmentspanel.tsx",
     "./src/components/patientbillingpanel.tsx",
+    "./src/components/patientlabreportspanel.tsx",
     "./src/components/patientmedicalrecordspanel.tsx",
     "./src/components/patientprescriptionspanel.tsx",
     "./src/components/patientprofilepanel.tsx",

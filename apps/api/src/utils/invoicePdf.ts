@@ -52,6 +52,21 @@ export interface PrescriptionPdfInput {
   }>;
 }
 
+export interface LabReportPdfInput {
+  orderCode: string;
+  testName: string;
+  category: string;
+  patientName: string;
+  patientMrn: string;
+  doctorName: string;
+  resultValue?: string;
+  unit?: string;
+  referenceRange?: string;
+  flag: string;
+  verifiedByName?: string;
+  reportDate: string;
+}
+
 function escapePdfText(text: string): string {
   return text
     .replace(/\\/g, '\\\\')
@@ -102,6 +117,32 @@ function generatePdfBuffer(lines: string[]): Buffer {
   pdf += `startxref\n${xrefOffset}\n%%EOF`;
 
   return Buffer.from(pdf, 'utf8');
+}
+
+/**
+ * Generates a PDF diagnostic laboratory report.
+ */
+export function generateLabReportPdfBuffer(rep: LabReportPdfInput): Buffer {
+  const lines: string[] = [
+    'MedCore Hospital Management System',
+    'Official Diagnostic Laboratory Report',
+    '------------------------------------------------------------',
+    `Order Code     : ${rep.orderCode}`,
+    `Test Name      : ${rep.testName} (${rep.category})`,
+    `Report Date    : ${rep.reportDate.slice(0, 10)}`,
+    '------------------------------------------------------------',
+    `Patient Name   : ${rep.patientName}`,
+    `MRN            : ${rep.patientMrn}`,
+    `Ordering Doctor: Dr. ${rep.doctorName}`,
+    '------------------------------------------------------------',
+    `Result Value   : ${rep.resultValue ?? 'Pending'} ${rep.unit ?? ''}`,
+    `Reference Range: ${rep.referenceRange ?? 'N/A'}`,
+    `Flag           : ${rep.flag}`,
+    `Verified By    : ${rep.verifiedByName ?? 'Laboratory Desk'}`,
+    '------------------------------------------------------------',
+  ];
+
+  return generatePdfBuffer(lines);
 }
 
 /**

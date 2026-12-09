@@ -368,3 +368,31 @@ export function isSlotAvailable(
     );
   });
 }
+
+export function computeLabReportSummary(
+  labOrders: Array<{ sampleStatus: string; flag?: string }>
+) {
+  let ordered = 0;
+  let collected = 0;
+  let processing = 0;
+  let completed = 0;
+  let criticalCount = 0;
+
+  for (const labOrder of labOrders) {
+    if (labOrder.sampleStatus === 'ORDERED') ordered += 1;
+    else if (labOrder.sampleStatus === 'COLLECTED') collected += 1;
+    else if (labOrder.sampleStatus === 'PROCESSING') processing += 1;
+    else if (labOrder.sampleStatus === 'COMPLETED') completed += 1;
+
+    if (labOrder.flag === 'CRITICAL') criticalCount += 1;
+  }
+
+  return {
+    totalTests: labOrders.length,
+    ordered,
+    collected,
+    processing,
+    completed,
+    criticalCount,
+  };
+}

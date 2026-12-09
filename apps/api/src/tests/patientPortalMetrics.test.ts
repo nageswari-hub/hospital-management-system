@@ -7,8 +7,12 @@ import {
   isSlotAvailable,
   computeQueuePosition,
   buildMedicalTimeline,
+  computeLabReportSummary,
 } from '../utils/patientPortalMetrics.js';
-import { generatePrescriptionPdfBuffer } from '../utils/invoicePdf.js';
+import {
+  generatePrescriptionPdfBuffer,
+  generateLabReportPdfBuffer,
+} from '../utils/invoicePdf.js';
 
 test('computePatientPortalSummary computes KPIs and chronological activities', () => {
   const now = new Date('2026-12-09T10:00:00.000Z');
@@ -193,6 +197,43 @@ test('isSlotAvailable prevents double booking and ignores cancelled appointments
     isSlotAvailable(existing, 'doc-2', '2026-12-10T00:00:00.000Z', '10:00 AM'),
     true
   );
+});
+
+test('computeLabReportSummary counts statuses and critical flags', () => {
+  const s = computeLabReportSummary([
+    { sampleStatus: 'ORDERED', flag: 'PENDING' },
+    { sampleStatus: 'COLLECTED', flag: 'PENDING' },
+    { sampleStatus: 'PROCESSING', flag: 'PENDING' },
+    { sampleStatus: 'COMPLETED', flag: 'CRITICAL' },
+  ]);
+
+  assert.equal(s.totalTests, 4);
+  assert.equal(s.ordered, 1);
+  assert.equal(s.collected, 1);
+  assert.equal(s.processing, 1);
+  assert.equal(s.completed, 1);
+  assert.equal(s.criticalCount, 1);
+});
+
+test('generateLabReportPdfBuffer produces a valid PDF 1.4 lab report', () => {
+  const buf = generateLabReportPdfBuffer({
+    orderCode: 'LAB-1001',
+    testName: 'CBC',
+    category: 'HEMATOLOGY',
+    patientName: 'Arjun Reddy',
+    patientMrn: 'MRN-1001',
+    doctorName: 'Meera Nair',
+    resultValue: '13.8',
+    unit: 'g/dL',
+    referenceRange: '13.0 - 17.0',
+    flag: 'NORMAL',
+    reportDate: '2026-12-09T10:00:00.000Z',
+  });
+  const text = buf.toString('utf8');
+
+  assert.equal(text.startsWith('%PDF-1.4'), true);
+  assert.equal(text.includes('LAB-1001'), true);
+  assert.equal(text.includes('%%EOF'), true);
 });
 
 test('generatePrescriptionPdfBuffer produces a valid PDF 1.4 prescription', () => {

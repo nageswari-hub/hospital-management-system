@@ -108,3 +108,42 @@ labRouter.patch(
     res.json({ data: order });
   })
 );
+
+import { generateLabReportPdfBuffer } from '../utils/invoicePdf.js';
+
+labRouter.get(
+  '/orders/:id/pdf',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const order = await LabOrder.findById(req.params.id)
+      .populate('patientId', 'mrn fullName')
+      .populate('doctorId', 'fullName')
+      .lean();
+    if (!order) throw new ApiError(404, 'LAB_ORDER_NOT_FOUND', 'Lab order not found');
+
+    const patient = order.patientId as unknown as { _id?: unknown; fullName?: string; mrn?: string } | null;
+    if (req.user?.role === 'PATIENT' && String(patient?._id) !== req.user.patientId) {
+      throw new ApiError(403, 'FORBIDDEN', 'Cannot download another patient lab report');
+    }
+
+    const doctor = order.doctorId as unknown as { fullName?: string } | null;
+    const pdf = generateLabReportPdfBuffer({
+      orderCode: order.orderCode ?? '',
+      testName: order.testName,
+      category: order.category,
+      patientName: patient?.fullName ?? 'Unknown Patient',
+      patientMrn: patient?.mrn ?? 'N/A',
+      doctorName: doctor?.fullName ?? 'Attending Doctor',
+      resultValue: order.resultValue,
+      unit: order.unit,
+      referenceRange: order.referenceRange,
+      flag: order.flag ?? 'PENDING',
+      verifiedByName: order.verifiedByName,
+      reportDate: ((order as unknown as { createdAt?: Date }).createdAt ?? new Date()).toISOString(),
+    });
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${order.orderCode}-report.pdf"`);
+    res.send(pdf);
+  })
+);
