@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { BarChartCard, DonutChartCard } from '../components/Charts';
+import { InvoiceManagementPanel } from '../components/InvoiceManagementPanel';
 import { KpiCard } from '../components/KpiCard';
 import { Modal } from '../components/Modal';
 import { PatientBillingPanel } from '../components/PatientBillingPanel';
@@ -29,6 +30,7 @@ import type {
 } from '../lib/types';
 
 type RevenueRange = 'daily' | 'weekly' | 'monthly';
+type BillingTab = 'overview' | 'patient-billing' | 'invoices';
 
 export function BillingDashboard() {
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
@@ -37,25 +39,22 @@ export function BillingDashboard() {
   const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
   const [claims, setClaims] = useState<InsuranceClaimRecord[]>([]);
   const [patients, setPatients] = useState<PatientRecord[]>([]);
-  const [activeTab, setActiveTab] = useState<
-    'overview' | 'patient-billing'
-  >('overview');
+  const [activeTab, setActiveTab] = useState<BillingTab>('overview');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [revenueRange, setRevenueRange] =
-    useState<RevenueRange>('daily');
+  const [revenueRange, setRevenueRange] = useState<RevenueRange>('daily');
   const [txSearch, setTxSearch] = useState('');
   const [txMethod, setTxMethod] = useState('ALL');
   const [txStatus, setTxStatus] = useState('ALL');
   const [txPage, setTxPage] = useState(1);
 
-  const [payInvoice, setPayInvoice] =
-    useState<InvoiceRecord | null>(null);
+  const [payInvoice, setPayInvoice] = useState<InvoiceRecord | null>(null);
   const [payForm, setPayForm] = useState({
     method: 'UPI',
     amountRupees: 0,
   });
+
   const [newInvModal, setNewInvModal] = useState(false);
   const [invForm, setInvForm] = useState({
     patientId: '',
@@ -155,18 +154,13 @@ export function BillingDashboard() {
     e.preventDefault();
     if (!payInvoice) return;
 
-    await apiRequest(
-      `/billing/invoices/${payInvoice._id}/pay`,
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          method: payForm.method,
-          amountMinor: Math.round(
-            Number(payForm.amountRupees) * 100
-          ),
-        }),
-      }
-    );
+    await apiRequest(`/billing/invoices/${payInvoice._id}/pay`, {
+      method: 'POST',
+      body: JSON.stringify({
+        method: payForm.method,
+        amountMinor: Math.round(Number(payForm.amountRupees) * 100),
+      }),
+    });
 
     setPayInvoice(null);
     await load();
@@ -185,9 +179,7 @@ export function BillingDashboard() {
             category: invForm.category,
             description: invForm.description,
             qty: 1,
-            unitPriceMinor: Math.round(
-              Number(invForm.unitRupees) * 100
-            ),
+            unitPriceMinor: Math.round(Number(invForm.unitRupees) * 100),
           },
         ],
       }),
@@ -212,6 +204,15 @@ export function BillingDashboard() {
     await load();
   }
 
+  function openPaymentModal(invoice: InvoiceRecord) {
+    const dueMinor = Math.max(0, invoice.totalMinor - invoice.paidMinor);
+    setPayInvoice(invoice);
+    setPayForm({
+      method: 'UPI',
+      amountRupees: Math.round(dueMinor / 100),
+    });
+  }
+
   const kpis = billingOverview?.kpis;
 
   const activeRevenueSeries =
@@ -234,25 +235,6 @@ export function BillingDashboard() {
       subtitle="Real-time hospital revenue analytics, payment ledger, and TPA insurance claims overview"
       dbStatus={overview?.dbStatus}
     >
-      {error && (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
-        >
-          <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{error}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => void load()}
-            className="px-3 py-1 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700"
-          >
-            Retry
-          </button>
-        </div>
-      )}
-
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
         <button
           type="button"
@@ -276,23 +258,48 @@ export function BillingDashboard() {
         >
           Patient Billing Management
         </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('invoices')}
+          className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors ${
+            activeTab === 'invoices'
+              ? 'bg-purple-600 text-white shadow-xs'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          Invoice Management
+        </button>
       </div>
 
-      {activeTab === 'patient-billing' ? (
+      {error && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+        >
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="px-3 py-1 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {activeTab === 'invoices' ? (
+        <InvoiceManagementPanel
+          invoices={invoices}
+          onRefresh={load}
+          onCollectPayment={openPaymentModal}
+        />
+      ) : activeTab === 'patient-billing' ? (
         <PatientBillingPanel
           onInvoiceMutated={load}
-          onCollectPayment={(invoice) => {
-            const dueMinor = Math.max(
-              0,
-              invoice.totalMinor - invoice.paidMinor
-            );
-
-            setPayInvoice(invoice);
-            setPayForm({
-              method: 'UPI',
-              amountRupees: Math.round(dueMinor / 100),
-            });
-          }}
+          onCollectPayment={openPaymentModal}
         />
       ) : (
         <>
@@ -301,9 +308,7 @@ export function BillingDashboard() {
             <KpiCard
               title="Total Revenue"
               value={
-                loading
-                  ? '—'
-                  : formatINR(kpis?.totalRevenueMinor ?? 0)
+                loading ? '—' : formatINR(kpis?.totalRevenueMinor ?? 0)
               }
               subtitle="All settled payments"
               icon={IndianRupee}
@@ -312,9 +317,7 @@ export function BillingDashboard() {
             <KpiCard
               title="Today's Revenue"
               value={
-                loading
-                  ? '—'
-                  : formatINR(kpis?.todayRevenueMinor ?? 0)
+                loading ? '—' : formatINR(kpis?.todayRevenueMinor ?? 0)
               }
               subtitle="Collected today"
               icon={TrendingUp}
@@ -323,9 +326,7 @@ export function BillingDashboard() {
             <KpiCard
               title="Monthly Revenue"
               value={
-                loading
-                  ? '—'
-                  : formatINR(kpis?.monthlyRevenueMinor ?? 0)
+                loading ? '—' : formatINR(kpis?.monthlyRevenueMinor ?? 0)
               }
               subtitle="Current month"
               icon={CalendarDays}
@@ -333,11 +334,7 @@ export function BillingDashboard() {
             />
             <KpiCard
               title="Pending Payments"
-              value={
-                loading
-                  ? '—'
-                  : kpis?.pendingPaymentsCount ?? 0
-              }
+              value={loading ? '—' : kpis?.pendingPaymentsCount ?? 0}
               subtitle={
                 loading
                   ? undefined
@@ -348,11 +345,7 @@ export function BillingDashboard() {
             />
             <KpiCard
               title="Paid Invoices"
-              value={
-                loading
-                  ? '—'
-                  : kpis?.paidInvoicesCount ?? 0
-              }
+              value={loading ? '—' : kpis?.paidInvoicesCount ?? 0}
               subtitle="Fully settled"
               icon={CheckCircle2}
               tone="teal"
@@ -370,22 +363,14 @@ export function BillingDashboard() {
             />
             <KpiCard
               title="Insurance Claims Pending"
-              value={
-                loading
-                  ? '—'
-                  : kpis?.insuranceClaimsPending ?? 0
-              }
+              value={loading ? '—' : kpis?.insuranceClaimsPending ?? 0}
               subtitle="Submitted / Under Review"
               icon={FileCheck2}
               tone="indigo"
             />
             <KpiCard
               title="Insurance Claims Approved"
-              value={
-                loading
-                  ? '—'
-                  : kpis?.insuranceClaimsApproved ?? 0
-              }
+              value={loading ? '—' : kpis?.insuranceClaimsApproved ?? 0}
               subtitle="Approved & Settled"
               icon={ShieldCheck}
               tone="purple"
@@ -410,22 +395,20 @@ export function BillingDashboard() {
                   role="group"
                   aria-label="Revenue range"
                 >
-                  {(['daily', 'weekly', 'monthly'] as const).map(
-                    (range) => (
-                      <button
-                        key={range}
-                        type="button"
-                        onClick={() => setRevenueRange(range)}
-                        className={`px-2.5 py-1 rounded-md text-xs font-semibold capitalize transition-colors ${
-                          revenueRange === range
-                            ? 'bg-purple-600 text-white shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        {range}
-                      </button>
-                    )
-                  )}
+                  {(['daily', 'weekly', 'monthly'] as const).map((range) => (
+                    <button
+                      key={range}
+                      type="button"
+                      onClick={() => setRevenueRange(range)}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold capitalize transition-colors ${
+                        revenueRange === range
+                          ? 'bg-purple-600 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {range}
+                    </button>
+                  ))}
                 </div>
               </div>
 
@@ -444,15 +427,10 @@ export function BillingDashboard() {
                     );
 
                     return activeRevenueSeries.map((item) => {
-                      const value = Math.round(
-                        item.amountMinor / 100
-                      );
+                      const value = Math.round(item.amountMinor / 100);
                       const percentage =
                         value > 0
-                          ? Math.max(
-                              4,
-                              Math.round((value / max) * 100)
-                            )
+                          ? Math.max(4, Math.round((value / max) * 100))
                           : 0;
 
                       return (
@@ -466,9 +444,7 @@ export function BillingDashboard() {
                           <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
                             <div
                               className="h-full rounded-full bg-purple-600 transition-all duration-500"
-                              style={{
-                                width: `${percentage}%`,
-                              }}
+                              style={{ width: `${percentage}%` }}
                             />
                           </div>
                         </div>
@@ -485,12 +461,12 @@ export function BillingDashboard() {
                 subtitle="Month-over-month & dues"
                 valuePrefix="₹"
                 barColor="#0F2942"
-                items={(
-                  billingOverview?.charts.revenueComparison ?? []
-                ).map((item) => ({
-                  label: item.label,
-                  value: Math.round(item.amountMinor / 100),
-                }))}
+                items={(billingOverview?.charts.revenueComparison ?? []).map(
+                  (item) => ({
+                    label: item.label,
+                    value: Math.round(item.amountMinor / 100),
+                  })
+                )}
               />
             </div>
 
@@ -509,7 +485,7 @@ export function BillingDashboard() {
             </div>
           </div>
 
-          {/* Recent Transactions with Search, Filters & Pagination */}
+          {/* Recent Transactions */}
           <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4">
               <div>
@@ -532,9 +508,7 @@ export function BillingDashboard() {
                     aria-label="Search transactions"
                     placeholder="Search TXN, patient, invoice..."
                     value={txSearch}
-                    onChange={(event) =>
-                      setTxSearch(event.target.value)
-                    }
+                    onChange={(event) => setTxSearch(event.target.value)}
                     className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-purple-500"
                   />
                 </div>
@@ -593,8 +567,7 @@ export function BillingDashboard() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {(billingOverview?.transactions.items ?? [])
-                    .length === 0 ? (
+                  {(billingOverview?.transactions.items ?? []).length === 0 ? (
                     <tr>
                       <td
                         colSpan={7}
@@ -606,36 +579,36 @@ export function BillingDashboard() {
                       </td>
                     </tr>
                   ) : (
-                    (
-                      billingOverview?.transactions.items ?? []
-                    ).map((transaction) => (
-                      <tr
-                        key={`${transaction.transactionId}-${transaction.paymentDate}`}
-                        className="hover:bg-slate-50/70"
-                      >
-                        <td className="py-2.5 pr-3 font-mono font-semibold text-purple-700">
-                          {transaction.transactionId}
-                        </td>
-                        <td className="py-2.5 pr-3 font-medium text-slate-900">
-                          {transaction.patientName}
-                        </td>
-                        <td className="py-2.5 pr-3 font-mono text-slate-700">
-                          {transaction.invoiceNumber}
-                        </td>
-                        <td className="py-2.5 pr-3">
-                          {transaction.paymentMethod.replace(/_/g, ' ')}
-                        </td>
-                        <td className="py-2.5 pr-3 font-semibold text-slate-900">
-                          {formatINR(transaction.amountMinor)}
-                        </td>
-                        <td className="py-2.5 pr-3 text-slate-500">
-                          {formatDateTime(transaction.paymentDate)}
-                        </td>
-                        <td className="py-2.5">
-                          <StatusBadge value={transaction.status} />
-                        </td>
-                      </tr>
-                    ))
+                    (billingOverview?.transactions.items ?? []).map(
+                      (transaction) => (
+                        <tr
+                          key={`${transaction.transactionId}-${transaction.paymentDate}`}
+                          className="hover:bg-slate-50/70"
+                        >
+                          <td className="py-2.5 pr-3 font-mono font-semibold text-purple-700">
+                            {transaction.transactionId}
+                          </td>
+                          <td className="py-2.5 pr-3 font-medium text-slate-900">
+                            {transaction.patientName}
+                          </td>
+                          <td className="py-2.5 pr-3 font-mono text-slate-700">
+                            {transaction.invoiceNumber}
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            {transaction.paymentMethod.replace(/_/g, ' ')}
+                          </td>
+                          <td className="py-2.5 pr-3 font-semibold text-slate-900">
+                            {formatINR(transaction.amountMinor)}
+                          </td>
+                          <td className="py-2.5 pr-3 text-slate-500">
+                            {formatDateTime(transaction.paymentDate)}
+                          </td>
+                          <td className="py-2.5">
+                            <StatusBadge value={transaction.status} />
+                          </td>
+                        </tr>
+                      )
+                    )
                   )}
                 </tbody>
               </table>
@@ -663,12 +636,9 @@ export function BillingDashboard() {
                     <button
                       type="button"
                       disabled={
-                        txPage >=
-                        billingOverview.transactions.totalPages
+                        txPage >= billingOverview.transactions.totalPages
                       }
-                      onClick={() =>
-                        setTxPage((page) => page + 1)
-                      }
+                      onClick={() => setTxPage((page) => page + 1)}
                       className="px-3 py-1 rounded-lg border border-slate-300 disabled:opacity-40 hover:bg-slate-50"
                     >
                       Next
@@ -721,9 +691,7 @@ export function BillingDashboard() {
                           colSpan={8}
                           className="py-8 text-center text-slate-400"
                         >
-                          {loading
-                            ? 'Loading invoices...'
-                            : 'No invoices found'}
+                          {loading ? 'Loading invoices...' : 'No invoices found'}
                         </td>
                       </tr>
                     ) : (
@@ -771,11 +739,7 @@ export function BillingDashboard() {
                             </td>
                             <td className="py-2.5 pr-3">
                               <StatusBadge
-                                value={
-                                  isOverdue
-                                    ? 'OVERDUE'
-                                    : invoice.status
-                                }
+                                value={isOverdue ? 'OVERDUE' : invoice.status}
                               />
                             </td>
                             <td className="py-2.5 text-right">
@@ -784,15 +748,7 @@ export function BillingDashboard() {
                                 invoice.status !== 'CANCELLED' && (
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      setPayInvoice(invoice);
-                                      setPayForm({
-                                        method: 'UPI',
-                                        amountRupees: Math.round(
-                                          dueMinor / 100
-                                        ),
-                                      });
-                                    }}
+                                    onClick={() => openPaymentModal(invoice)}
                                     className="px-2.5 py-1 rounded-lg bg-[#0F2942] hover:bg-slate-800 text-white text-[11px] font-semibold"
                                   >
                                     Collect {formatINR(dueMinor)}
@@ -813,12 +769,12 @@ export function BillingDashboard() {
                 title="Department Billing Breakdown"
                 valuePrefix="₹"
                 barColor="#7C3AED"
-                items={(
-                  overview?.charts.revenueByDepartment ?? []
-                ).map((item) => ({
-                  label: item.department,
-                  value: item.amount,
-                }))}
+                items={(overview?.charts.revenueByDepartment ?? []).map(
+                  (item) => ({
+                    label: item.department,
+                    value: item.amount,
+                  })
+                )}
               />
             </div>
           </div>
@@ -867,9 +823,7 @@ export function BillingDashboard() {
                       claim.status !== 'SETTLED' && (
                         <button
                           type="button"
-                          onClick={() =>
-                            void handleApproveClaim(claim._id)
-                          }
+                          onClick={() => void handleApproveClaim(claim._id)}
                           className="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-semibold shrink-0"
                         >
                           Approve Claim

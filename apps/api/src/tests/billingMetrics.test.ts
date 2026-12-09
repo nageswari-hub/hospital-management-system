@@ -2,11 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   calculateInvoiceTotals,
+  canTransitionInvoiceStatus,
   computeBillingOverview,
   filterAndPaginateTransactions,
+  isInvoiceOverdue,
   type BillingClaimInput,
   type BillingInvoiceInput,
 } from '../utils/billingMetrics.js';
+import { generateInvoicePdfBuffer } from '../utils/invoicePdf.js';
 
 const fixedNow = new Date('2026-12-09T10:00:00.000Z');
 
@@ -137,11 +140,7 @@ test('calculateInvoiceTotals computes percentage discount and caps at subtotal',
 });
 
 test('computeBillingOverview excludes CANCELLED invoices from revenue and outstanding dues', () => {
-  const result = computeBillingOverview(
-    sampleInvoices,
-    sampleClaims,
-    fixedNow
-  );
+  const result = computeBillingOverview(sampleInvoices, sampleClaims, fixedNow);
 
   assert.equal(result.kpis.totalRevenueMinor, 400000);
   assert.equal(result.kpis.outstandingAmountMinor, 370000);
@@ -157,12 +156,8 @@ test('computeBillingOverview excludes CANCELLED invoices from revenue and outsta
   assert.equal(byLabel.get('Overdue'), 1);
 });
 
-test('filterAndPaginateTransactions filters by search and method', () => {
-  const result = computeBillingOverview(
-    sampleInvoices,
-    sampleClaims,
-    fixedNow
-  );
+test('filterAndPaginateTransactions filters by search, method, and status', () => {
+  const result = computeBillingOverview(sampleInvoices, sampleClaims, fixedNow);
 
   const upiOnly = filterAndPaginateTransactions(result.transactions, {
     method: 'UPI',
@@ -170,4 +165,88 @@ test('filterAndPaginateTransactions filters by search and method', () => {
 
   assert.equal(upiOnly.total, 1);
   assert.equal(upiOnly.items[0].transactionId, 'TXN-1001');
+
+  const searchPriya = filterAndPaginateTransactions(result.transactions, {
+    search: 'Priya',
+  });
+
+  assert.equal(searchPriya.total, 1);
+  assert.equal(searchPriya.items[0].invoiceNumber, 'INV-05002');
+
+  // Include a refunded transaction so the status filter has a matching entry.
+  const transactionsWithRefund = [
+    ...result.transactions,
+    {
+      transactionId: 'TXN-1004',
+      patientName: 'Rohan Verma',
+      invoiceNumber: 'INV-05003',
+      paymentMethod: 'CARD',
+      amountMinor: 25000,
+      paymentDate: '2026-12-08T10:00:00.000Z',
+      status: 'REFUNDED' as const,
+    },
+  ];
+
+  const refundedOnly = filterAndPaginateTransactions(transactionsWithRefund, {
+    status: 'REFUNDED',
+  });
+
+  assert.equal(refundedOnly.total, 1);
+  assert.equal(refundedOnly.items[0].transactionId, 'TXN-1004');
+});
+
+test('canTransitionInvoiceStatus enforces valid lifecycle transitions', () => {
+  assert.equal(canTransitionInvoiceStatus('DRAFT', 'UNPAID'), true);
+  assert.equal(canTransitionInvoiceStatus('DRAFT', 'CANCELLED'), true);
+  assert.equal(canTransitionInvoiceStatus('UNPAID', 'PAID'), true);
+  assert.equal(canTransitionInvoiceStatus('PAID', 'CANCELLED'), false);
+  assert.equal(canTransitionInvoiceStatus('CANCELLED', 'UNPAID'), false);
+});
+
+test('isInvoiceOverdue detects past-due unpaid/partial invoices', () => {
+  const now = new Date('2026-12-09T10:00:00.000Z');
+
+  assert.equal(
+    isInvoiceOverdue('UNPAID', '2026-12-01T00:00:00.000Z', 100000, 0, now),
+    true
+  );
+  assert.equal(
+    isInvoiceOverdue('PAID', '2026-12-01T00:00:00.000Z', 100000, 100000, now),
+    false
+  );
+  assert.equal(
+    isInvoiceOverdue('DRAFT', '2026-12-01T00:00:00.000Z', 100000, 0, now),
+    false
+  );
+});
+
+test('generateInvoicePdfBuffer produces a valid PDF 1.4 document', () => {
+  const buf = generateInvoicePdfBuffer({
+    invoiceNumber: 'INV-05001',
+    status: 'UNPAID',
+    departmentName: 'Cardiology',
+    invoiceDate: '2026-12-09T08:00:00.000Z',
+    dueDate: '2026-12-16T08:00:00.000Z',
+    patientName: 'Aarav Sharma',
+    patientMrn: 'MRN-1001',
+    items: [
+      {
+        category: 'CONSULTATION',
+        description: 'OPD Visit',
+        qty: 1,
+        unitPriceMinor: 100000,
+        totalMinor: 100000,
+      },
+    ],
+    subtotalMinor: 100000,
+    discountMinor: 0,
+    taxMinor: 5000,
+    totalMinor: 105000,
+    paidMinor: 0,
+  });
+
+  const text = buf.toString('utf8');
+  assert.equal(text.startsWith('%PDF-1.4'), true);
+  assert.equal(text.includes('INV-05001'), true);
+  assert.equal(text.includes('%%EOF'), true);
 });

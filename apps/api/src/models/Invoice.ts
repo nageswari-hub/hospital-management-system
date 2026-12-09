@@ -35,7 +35,7 @@ export interface IInvoice extends Document {
   discountMinor: number;
   totalMinor: number;
   paidMinor: number;
-  status: 'UNPAID' | 'PARTIAL' | 'PAID' | 'REFUNDED' | 'CANCELLED';
+  status: 'DRAFT' | 'UNPAID' | 'PARTIAL' | 'PAID' | 'REFUNDED' | 'CANCELLED';
   payments: IPaymentEntry[];
   dueDate: Date;
   notes?: string;
@@ -68,7 +68,11 @@ const invoiceSchema = new Schema<IInvoice>(
     discountMinor: { type: Number, required: true, min: 0, default: 0 },
     totalMinor: { type: Number, required: true, min: 0 },
     paidMinor: { type: Number, required: true, min: 0, default: 0 },
-    status: { type: String, enum: ['UNPAID', 'PARTIAL', 'PAID', 'REFUNDED', 'CANCELLED'], default: 'UNPAID' },
+    status: {
+      type: String,
+      enum: ['DRAFT', 'UNPAID', 'PARTIAL', 'PAID', 'REFUNDED', 'CANCELLED'],
+      default: 'UNPAID',
+    },
     payments: [
       {
         method: {

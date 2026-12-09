@@ -1,20 +1,32 @@
+ haven't run your project's TypeScript build, so check the build output for any differences in your actual model or utility definitions.
+
+
+billing.routes.merged.ts
+Code
+
+
+
+
 import { Router } from 'express';
-import { BillingNotification } from '../models/BillingNotification.js';
-import { filterAndPaginateNotifications } from '../utils/billingNotifications.js';
-import { generateReceiptPdfBuffer } from '../utils/invoicePdf.js';
-import { validatePaymentAmount, validateRefundAmount } from '../utils/billingMetrics.js';
 import { z } from 'zod';
+import { BillingNotification } from '../models/BillingNotification.js';
+import { Invoice } from '../models/Invoice.js';
+import { InsuranceClaim } from '../models/InsuranceClaim.js';
+import { AuditLog } from '../models/AuditLog.js';
 import { authenticate, requireRoles } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
 import { ApiError, asyncHandler } from '../middleware/errorHandler.js';
-import { Invoice } from '../models/Invoice.js';
-import { InsuranceClaim } from '../models/InsuranceClaim.js';
-import { recordAudit } from '../utils/audit.js';
+import { filterAndPaginateNotifications } from '../utils/billingNotifications.js';
+import { generateInvoicePdfBuffer, generateReceiptPdfBuffer } from '../utils/invoicePdf.js';
 import {
   calculateInvoiceTotals,
+  canTransitionInvoiceStatus,
   computeBillingOverview,
   filterAndPaginateTransactions,
+  validatePaymentAmount,
+  validateRefundAmount,
 } from '../utils/billingMetrics.js';
+import { recordAudit } from '../utils/audit.js';
 
 export const billingRouter = Router();
 
@@ -77,20 +89,17 @@ const claimStatusSchema = z.object({
   remarks: z.string().optional(),
 });
 
-const notificationPrefs = {
-  inApp: true,
-  email: false,
-  sms: false,
-  categories: ['INVOICE', 'PAYMENT', 'REFUND', 'CLAIM', 'REMINDER'],
-  dueReminderDays: 7,
-};
-
 billingRouter.get(
-  '/notifications',
+  '/overview',
   authenticate,
   requireRoles('ADMIN', 'BILLING', 'RECEPTIONIST'),
   asyncHandler(async (req, res) => {
-    const all = await BillingNotification.find({ archived: false }).sort({ createdAt: -1 }).lean();
-    const result = filterAndPaginateNotifications(all, {
-      search: req.query.q ? String(req.query.q) : undefined,
-      category: req.query.category ? String(req.query.category) : 'ALL',
+    const parsed = overviewQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      throw new ApiError(400, 'INVALID_QUERY', 'Invalid billing overview query parameters');
+    }
+    const q = parsed.data;
+
+    const [invoices, claims] = await Promise.all([
+      Invoice.find()
+        .populate('patientId', 'fullName mrn')

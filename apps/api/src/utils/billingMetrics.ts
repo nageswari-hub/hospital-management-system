@@ -5,7 +5,7 @@ export interface BillingInvoiceInput {
   departmentName: string;
   totalMinor: number;
   paidMinor: number;
-  status: 'UNPAID' | 'PARTIAL' | 'PAID' | 'REFUNDED' | 'CANCELLED';
+  status: 'DRAFT' | 'UNPAID' | 'PARTIAL' | 'PAID' | 'REFUNDED' | 'CANCELLED';
   dueDate: Date | string;
   createdAt: Date | string;
   payments: Array<{
@@ -107,10 +107,7 @@ export function computeBillingOverview(
 
   const weeklyMap = new Map<string, number>();
   for (let week = 3; week >= 0; week--) {
-    weeklyMap.set(
-      `Week -${week === 0 ? 'Current' : week}`,
-      0
-    );
+    weeklyMap.set(`Week -${week === 0 ? 'Current' : week}`, 0);
   }
 
   const weekKeys = Array.from(weeklyMap.keys());
@@ -132,15 +129,9 @@ export function computeBillingOverview(
 
   for (const invoice of invoices) {
     const dueDate = toDate(invoice.dueDate);
-    const balance = Math.max(
-      0,
-      invoice.totalMinor - invoice.paidMinor
-    );
+    const balance = Math.max(0, invoice.totalMinor - invoice.paidMinor);
 
-    if (
-      invoice.status !== 'REFUNDED' &&
-      invoice.status !== 'CANCELLED'
-    ) {
+    if (invoice.status !== 'REFUNDED' && invoice.status !== 'CANCELLED') {
       totalRevenueMinor += invoice.paidMinor;
       outstandingAmountMinor += balance;
     }
@@ -149,10 +140,7 @@ export function computeBillingOverview(
       paidInvoicesCount += 1;
       statusBuckets.Paid.count += 1;
       statusBuckets.Paid.amountMinor += invoice.totalMinor;
-    } else if (
-      invoice.status === 'REFUNDED' ||
-      invoice.status === 'CANCELLED'
-    ) {
+    } else if (invoice.status === 'REFUNDED' || invoice.status === 'CANCELLED') {
       statusBuckets.Cancelled.count += 1;
       statusBuckets.Cancelled.amountMinor += invoice.totalMinor;
     } else {
@@ -174,20 +162,14 @@ export function computeBillingOverview(
     for (const payment of invoice.payments ?? []) {
       const paidAt = toDate(payment.paidAt);
 
-      if (
-        invoice.status !== 'REFUNDED' &&
-        invoice.status !== 'CANCELLED'
-      ) {
+      if (invoice.status !== 'REFUNDED' && invoice.status !== 'CANCELLED') {
         if (paidAt >= todayStart) {
           todayRevenueMinor += payment.amountMinor;
         }
 
         if (paidAt >= monthStart) {
           monthlyRevenueMinor += payment.amountMinor;
-        } else if (
-          paidAt >= prevMonthStart &&
-          paidAt < monthStart
-        ) {
+        } else if (paidAt >= prevMonthStart && paidAt < monthStart) {
           prevMonthRevenueMinor += payment.amountMinor;
         }
 
@@ -200,10 +182,7 @@ export function computeBillingOverview(
         }
 
         const diffDays = Math.floor(
-          (
-            todayStart.getTime() -
-            startOfDayUTC(paidAt).getTime()
-          ) / 86400_000
+          (todayStart.getTime() - startOfDayUTC(paidAt).getTime()) / 86400_000
         );
 
         if (diffDays >= 0 && diffDays < 28) {
@@ -213,8 +192,7 @@ export function computeBillingOverview(
           if (weekKey) {
             weeklyMap.set(
               weekKey,
-              (weeklyMap.get(weekKey) ?? 0) +
-                payment.amountMinor
+              (weeklyMap.get(weekKey) ?? 0) + payment.amountMinor
             );
           }
         }
@@ -228,8 +206,7 @@ export function computeBillingOverview(
         if (monthlyMap.has(monthKey)) {
           monthlyMap.set(
             monthKey,
-            (monthlyMap.get(monthKey) ?? 0) +
-              payment.amountMinor
+            (monthlyMap.get(monthKey) ?? 0) + payment.amountMinor
           );
         }
       }
@@ -241,10 +218,7 @@ export function computeBillingOverview(
         paymentMethod: payment.method,
         amountMinor: payment.amountMinor,
         paymentDate: paidAt.toISOString(),
-        status:
-          invoice.status === 'REFUNDED'
-            ? 'REFUNDED'
-            : 'COMPLETED',
+        status: invoice.status === 'REFUNDED' ? 'REFUNDED' : 'COMPLETED',
       });
     }
   }
@@ -257,14 +231,11 @@ export function computeBillingOverview(
 
   const insuranceClaimsPending = claims.filter(
     (claim) =>
-      claim.status === 'SUBMITTED' ||
-      claim.status === 'UNDER_REVIEW'
+      claim.status === 'SUBMITTED' || claim.status === 'UNDER_REVIEW'
   ).length;
 
   const insuranceClaimsApproved = claims.filter(
-    (claim) =>
-      claim.status === 'APPROVED' ||
-      claim.status === 'SETTLED'
+    (claim) => claim.status === 'APPROVED' || claim.status === 'SETTLED'
   ).length;
 
   const kpis: BillingOverviewKpis = {
@@ -315,9 +286,7 @@ export function computeBillingOverview(
         },
       ],
       paymentStatusOverview: (
-        Object.keys(statusBuckets) as Array<
-          PaymentStatusItem['label']
-        >
+        Object.keys(statusBuckets) as Array<PaymentStatusItem['label']>
       ).map((label) => ({
         label,
         ...statusBuckets[label],
@@ -357,12 +326,12 @@ export function filterAndPaginateTransactions(
     }
 
     if (search) {
-      const searchableText =
+      const searchableText = (
         `${transaction.transactionId} ` +
         `${transaction.patientName} ` +
         `${transaction.invoiceNumber} ` +
         `${transaction.paymentMethod}`
-      .toLowerCase();
+      ).toLowerCase();
 
       if (!searchableText.includes(search)) {
         return false;
@@ -372,19 +341,10 @@ export function filterAndPaginateTransactions(
     return true;
   });
 
-  const limit = Math.min(
-    50,
-    Math.max(1, options.limit ?? 8)
-  );
+  const limit = Math.min(50, Math.max(1, options.limit ?? 8));
   const total = filtered.length;
-  const totalPages = Math.max(
-    1,
-    Math.ceil(total / limit)
-  );
-  const page = Math.min(
-    totalPages,
-    Math.max(1, options.page ?? 1)
-  );
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const page = Math.min(totalPages, Math.max(1, options.page ?? 1));
   const start = (page - 1) * limit;
 
   return {
@@ -394,6 +354,39 @@ export function filterAndPaginateTransactions(
     limit,
     totalPages,
   };
+}
+
+export function isInvoiceOverdue(
+  status: string,
+  dueDate: Date | string,
+  totalMinor: number,
+  paidMinor: number,
+  now: Date = new Date()
+): boolean {
+  if (
+    status === 'PAID' ||
+    status === 'REFUNDED' ||
+    status === 'CANCELLED' ||
+    status === 'DRAFT'
+  ) {
+    return false;
+  }
+
+  const balance = Math.max(0, totalMinor - paidMinor);
+  return balance > 0 && toDate(dueDate) < startOfDayUTC(now);
+}
+
+const VALID_TRANSITIONS: Record<string, string[]> = {
+  DRAFT: ['UNPAID', 'CANCELLED'],
+  UNPAID: ['PARTIAL', 'PAID', 'CANCELLED'],
+  PARTIAL: ['PAID'],
+  PAID: ['REFUNDED'],
+  REFUNDED: [],
+  CANCELLED: [],
+};
+
+export function canTransitionInvoiceStatus(from: string, to: string): boolean {
+  return (VALID_TRANSITIONS[from] ?? []).includes(to);
 }
 
 export interface InvoiceLineItemInput {
@@ -428,30 +421,15 @@ export function calculateInvoiceTotals(
   const rawDiscount =
     discountType === 'PERCENT'
       ? Math.round(
-          (
-            subtotalMinor *
-            Math.min(100, Math.max(0, discountValue))
-          ) / 100
+          (subtotalMinor * Math.min(100, Math.max(0, discountValue))) / 100
         )
       : Math.max(0, discountValue);
 
-  const discountMinor = Math.min(
-    subtotalMinor,
-    rawDiscount
-  );
-
-  const taxableMinor = Math.max(
-    0,
-    subtotalMinor - discountMinor
-  );
-
+  const discountMinor = Math.min(subtotalMinor, rawDiscount);
+  const taxableMinor = Math.max(0, subtotalMinor - discountMinor);
   const taxMinor = Math.round(
-    (
-      taxableMinor *
-      Math.min(30, Math.max(0, taxPct))
-    ) / 100
+    (taxableMinor * Math.min(30, Math.max(0, taxPct))) / 100
   );
-
   const totalMinor = taxableMinor + taxMinor;
 
   return {
@@ -467,10 +445,7 @@ export function validatePaymentAmount(
   remainingMinor: number,
   amountMinor: number
 ): { valid: boolean; reason?: string } {
-  if (
-    !Number.isFinite(amountMinor) ||
-    amountMinor <= 0
-  ) {
+  if (!Number.isFinite(amountMinor) || amountMinor <= 0) {
     return {
       valid: false,
       reason: 'Payment amount must be greater than zero',
@@ -499,20 +474,14 @@ export function validateRefundAmount(
   alreadyRefundedMinor: number,
   refundMinor: number
 ): { valid: boolean; reason?: string } {
-  if (
-    !Number.isFinite(refundMinor) ||
-    refundMinor <= 0
-  ) {
+  if (!Number.isFinite(refundMinor) || refundMinor <= 0) {
     return {
       valid: false,
       reason: 'Refund amount must be greater than zero',
     };
   }
 
-  const refundableMinor = Math.max(
-    0,
-    paidMinor - alreadyRefundedMinor
-  );
+  const refundableMinor = Math.max(0, paidMinor - alreadyRefundedMinor);
 
   if (refundMinor > refundableMinor) {
     return {
