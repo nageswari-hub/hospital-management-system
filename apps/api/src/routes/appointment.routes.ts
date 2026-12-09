@@ -141,3 +141,95 @@ appointmentRouter.patch(
     res.json({ data: appt });
   })
 );
+
+import { isSlotAvailable } from '../utils/patientPortalMetrics.js';
+
+const rescheduleSchema = z.object({
+  scheduledAt: z.string(),
+  slotLabel: z.string().trim().min(2),
+});
+
+const cancelApptSchema = z.object({
+  reason: z.string().trim().min(3, 'Cancellation reason is required').max(300),
+});
+
+appointmentRouter.patch(
+  '/:id/reschedule',
+  authenticate,
+  requireRoles('PATIENT', 'ADMIN', 'RECEPTIONIST'),
+  validateBody(rescheduleSchema),
+  asyncHandler(async (req, res) => {
+    const appt = await Appointment.findById(req.params.id);
+    if (!appt) throw new ApiError(404, 'APPOINTMENT_NOT_FOUND', 'Appointment not found');
+
+    if (req.user?.role === 'PATIENT' && String(appt.patientId) !== req.user.patientId) {
+      throw new ApiError(403, 'FORBIDDEN', 'Cannot reschedule another patient appointment');
+    }
+    if (appt.status === 'COMPLETED' || appt.status === 'CANCELLED') {
+      throw new ApiError(409, 'NOT_RESCHEDULABLE', `Cannot reschedule appointment with status ${appt.status}`);
+    }
+
+    const existing = await Appointment.find({ doctorId: appt.doctorId, _id: { $ne: appt._id } })
+      .select('doctorId scheduledAt slotLabel status')
+      .lean();
+    if (
+      !isSlotAvailable(
+        existing.map((e) => ({ ...e, doctorId: String(e.doctorId) })),
+        String(appt.doctorId),
+        req.body.scheduledAt,
+        req.body.slotLabel
+      )
+    ) {
+      throw new ApiError(409, 'SLOT_UNAVAILABLE', 'Selected time slot is already booked');
+    }
+
+    appt.scheduledAt = new Date(req.body.scheduledAt);
+    appt.slotLabel = req.body.slotLabel;
+    await appt.save();
+
+    await recordAudit({
+      actorId: req.user?.userId,
+      actorName: req.user?.fullName ?? 'Patient',
+      actorRole: req.user?.role ?? 'PATIENT',
+      action: 'RESCHEDULE_APPOINTMENT',
+      entityType: 'Appointment',
+      entityId: String(appt._id),
+      summary: `Rescheduled ${appt.tokenNumber} to ${req.body.scheduledAt.slice(0, 10)} (${req.body.slotLabel})`,
+    });
+
+    res.json({ data: appt });
+  })
+);
+
+appointmentRouter.post(
+  '/:id/cancel',
+  authenticate,
+  requireRoles('PATIENT', 'ADMIN', 'RECEPTIONIST'),
+  validateBody(cancelApptSchema),
+  asyncHandler(async (req, res) => {
+    const appt = await Appointment.findById(req.params.id);
+    if (!appt) throw new ApiError(404, 'APPOINTMENT_NOT_FOUND', 'Appointment not found');
+
+    if (req.user?.role === 'PATIENT' && String(appt.patientId) !== req.user.patientId) {
+      throw new ApiError(403, 'FORBIDDEN', 'Cannot cancel another patient appointment');
+    }
+    if (appt.status === 'COMPLETED' || appt.status === 'CANCELLED') {
+      throw new ApiError(409, 'NOT_CANCELLABLE', `Cannot cancel appointment with status ${appt.status}`);
+    }
+
+    appt.status = 'CANCELLED';
+    await appt.save();
+
+    await recordAudit({
+      actorId: req.user?.userId,
+      actorName: req.user?.fullName ?? 'Patient',
+      actorRole: req.user?.role ?? 'PATIENT',
+      action: 'CANCEL_APPOINTMENT',
+      entityType: 'Appointment',
+      entityId: String(appt._id),
+      summary: `Cancelled ${appt.tokenNumber}: ${req.body.reason}`,
+    });
+
+    res.json({ data: appt });
+  })
+);
