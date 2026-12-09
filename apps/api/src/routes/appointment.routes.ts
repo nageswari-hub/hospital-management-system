@@ -141,3 +141,87 @@ appointmentRouter.patch(
     res.json({ data: appt });
   })
 );
+
+import { computeQueuePosition } from '../utils/patientPortalMetrics.js';
+
+appointmentRouter.get(
+  '/my-queue',
+  authenticate,
+  requireRoles('PATIENT'),
+  asyncHandler(async (req, res) => {
+    if (!req.user?.patientId) {
+      throw new ApiError(403, 'FORBIDDEN', 'Patient identity not linked');
+    }
+
+    const myAppts = await Appointment.find({ patientId: req.user.patientId })
+      .populate('doctorId', 'fullName specialization available')
+      .populate('departmentId', 'name')
+      .sort({ scheduledAt: -1 })
+      .lean();
+
+    const active = myAppts.find(
+      (a) => a.status === 'SCHEDULED' || a.status === 'CHECKED_IN' || a.status === 'IN_CONSULTATION'
+    );
+
+    let liveQueue = null;
+    if (active) {
+      const docQueue = await Appointment.find({
+        doctorId: (active.doctorId as unknown as { _id: unknown })?._id ?? active.doctorId,
+        status: { $in: ['SCHEDULED', 'CHECKED_IN', 'IN_CONSULTATION'] },
+      })
+        .select('_id tokenNumber status scheduledAt')
+        .lean();
+
+      liveQueue = {
+        appointment: active,
+        ...computeQueuePosition(
+          docQueue.map((q) => ({ ...q, _id: String(q._id) })),
+          String(active._id)
+        ),
+        lastUpdated: new Date().toISOString(),
+      };
+    }
+
+    res.json({
+      data: {
+        liveQueue,
+        history: myAppts.slice(0, 10),
+      },
+    });
+  })
+);
+
+appointmentRouter.post(
+  '/:id/check-in',
+  authenticate,
+  requireRoles('PATIENT', 'RECEPTIONIST', 'ADMIN'),
+  asyncHandler(async (req, res) => {
+    const appt = await Appointment.findById(req.params.id);
+    if (!appt) throw new ApiError(404, 'APPOINTMENT_NOT_FOUND', 'Appointment not found');
+
+    if (req.user?.role === 'PATIENT' && String(appt.patientId) !== req.user.patientId) {
+      throw new ApiError(403, 'FORBIDDEN', 'Cannot check in for another patient appointment');
+    }
+    if (appt.status === 'CHECKED_IN') {
+      throw new ApiError(409, 'ALREADY_CHECKED_IN', 'Patient is already checked in');
+    }
+    if (appt.status !== 'SCHEDULED') {
+      throw new ApiError(409, 'INVALID_CHECK_IN', `Cannot check in appointment with status ${appt.status}`);
+    }
+
+    appt.status = 'CHECKED_IN';
+    await appt.save();
+
+    await recordAudit({
+      actorId: req.user?.userId,
+      actorName: req.user?.fullName ?? 'Patient',
+      actorRole: req.user?.role ?? 'PATIENT',
+      action: 'CHECK_IN_APPOINTMENT',
+      entityType: 'Appointment',
+      entityId: String(appt._id),
+      summary: `Checked in for ${appt.tokenNumber}`,
+    });
+
+    res.json({ data: appt });
+  })
+);

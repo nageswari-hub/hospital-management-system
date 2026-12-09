@@ -39,3 +39,19 @@ test('computePatientPortalSummary computes KPIs and chronological activities', (
   assert.equal(res.activities.length, 6);
   assert.equal(res.activities[0].type, 'APPOINTMENT');
 });
+
+import { computeQueuePosition } from '../utils/patientPortalMetrics.js';
+
+test('computeQueuePosition calculates serving token, patients ahead, and wait time', () => {
+  const queue = [
+    { _id: 'a1', tokenNumber: 'OPD-001', status: 'IN_CONSULTATION', scheduledAt: '2026-12-09T09:00:00.000Z' },
+    { _id: 'a2', tokenNumber: 'OPD-002', status: 'CHECKED_IN', scheduledAt: '2026-12-09T09:15:00.000Z' },
+    { _id: 'a3', tokenNumber: 'OPD-003', status: 'SCHEDULED', scheduledAt: '2026-12-09T09:30:00.000Z' },
+  ];
+
+  const pos = computeQueuePosition(queue, 'a3', 10);
+  assert.equal(pos.currentlyServingToken, 'OPD-001');
+  assert.equal(pos.patientsAhead, 2);
+  assert.equal(pos.estimatedWaitMinutes, 20);
+  assert.equal(pos.totalInQueue, 3);
+});

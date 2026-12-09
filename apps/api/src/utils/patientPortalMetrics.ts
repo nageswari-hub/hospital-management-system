@@ -94,3 +94,25 @@ export function computePatientPortalSummary(data: PortalSummaryInput, now: Date 
     activities: activities.slice(0, 8),
   };
 }
+
+export function computeQueuePosition(
+  doctorAppointments: Array<{ _id: string; tokenNumber: string; status: string; scheduledAt: string | Date }>,
+  targetApptId: string,
+  avgMinutesPerPatient = 12
+) {
+  const active = doctorAppointments
+    .filter((a) => a.status === 'SCHEDULED' || a.status === 'CHECKED_IN' || a.status === 'IN_CONSULTATION')
+    .sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime());
+
+  const serving = active.find((a) => a.status === 'IN_CONSULTATION') ?? active.find((a) => a.status === 'CHECKED_IN') ?? null;
+  const idx = active.findIndex((a) => String(a._id) === String(targetApptId));
+  const patientsAhead = idx > 0 ? idx : 0;
+  const estimatedWaitMinutes = patientsAhead * avgMinutesPerPatient;
+
+  return {
+    currentlyServingToken: serving?.tokenNumber ?? null,
+    patientsAhead,
+    estimatedWaitMinutes,
+    totalInQueue: active.length,
+  };
+}
