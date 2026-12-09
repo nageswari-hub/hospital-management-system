@@ -5,7 +5,7 @@ interface KpiCardProps {
   value: string | number;
   subtitle?: string;
   icon: LucideIcon;
-  tone?: 'navy' | 'teal' | 'amber' | 'rose' | 'indigo';
+  tone?: 'navy' | 'teal' | 'amber' | 'rose' | 'indigo' | 'purple';
 }
 
 const TONE_MAP = {
@@ -14,6 +14,7 @@ const TONE_MAP = {
   amber: 'bg-amber-500 text-white',
   rose: 'bg-rose-600 text-white',
   indigo: 'bg-indigo-600 text-white',
+  purple: 'bg-purple-600 text-white',
 };
 
 export function KpiCard({ title, value, subtitle, icon: Icon, tone = 'teal' }: KpiCardProps) {

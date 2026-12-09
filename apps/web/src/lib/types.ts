@@ -226,3 +226,56 @@ export interface InsuranceClaimRecord {
   status: 'SUBMITTED' | 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED' | 'SETTLED';
   remarks?: string;
 }
+
+export interface BillingOverviewData {
+  kpis: {
+    totalRevenueMinor: number;
+    todayRevenueMinor: number;
+    monthlyRevenueMinor: number;
+    pendingPaymentsCount: number;
+    pendingPaymentsMinor: number;
+    paidInvoicesCount: number;
+    outstandingAmountMinor: number;
+    insuranceClaimsPending: number;
+    insuranceClaimsApproved: number;
+  };
+  charts: {
+    dailyRevenue: Array<{ label: string; amountMinor: number }>;
+    weeklyRevenue: Array<{ label: string; amountMinor: number }>;
+    monthlyRevenue: Array<{ label: string; amountMinor: number }>;
+    revenueComparison: Array<{ label: string; amountMinor: number }>;
+    paymentStatusOverview: Array<{
+      label: 'Paid' | 'Partially Paid' | 'Pending' | 'Overdue' | 'Cancelled';
+      count: number;
+      amountMinor: number;
+      color: string;
+    }>;
+  };
+  transactions: {
+    items: Array<{
+      transactionId: string;
+      patientName: string;
+      invoiceNumber: string;
+      paymentMethod: string;
+      amountMinor: number;
+      paymentDate: string;
+      status: 'COMPLETED' | 'REFUNDED';
+    }>;
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  };
+  recentInvoices: Array<{
+    _id: string;
+    invoiceNumber: string;
+    patientName: string;
+    departmentName: string;
+    invoiceDate: string;
+    dueDate: string;
+    totalMinor: number;
+    paidMinor: number;
+    balanceMinor: number;
+    status: string;
+  }>;
+}
