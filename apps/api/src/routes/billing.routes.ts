@@ -6,6 +6,7 @@ import { ApiError, asyncHandler } from '../middleware/errorHandler.js';
 import { Invoice } from '../models/Invoice.js';
 import { InsuranceClaim } from '../models/InsuranceClaim.js';
 import { recordAudit } from '../utils/audit.js';
+import { computeBillingOverview, filterAndPaginateTransactions } from '../utils/billingMetrics.js';
 
 export const billingRouter = Router();
 
@@ -37,6 +38,86 @@ const claimStatusSchema = z.object({
   approvedMinor: z.number().int().min(0).optional(),
   remarks: z.string().optional(),
 });
+
+const overviewQuerySchema = z.object({
+  txSearch: z.string().max(100).optional(),
+  txMethod: z.enum(['ALL', 'CASH', 'CARD', 'UPI', 'INSURANCE', 'ONLINE_GATEWAY']).optional(),
+  txStatus: z.enum(['ALL', 'COMPLETED', 'REFUNDED']).optional(),
+  txPage: z.coerce.number().int().min(1).default(1),
+  txLimit: z.coerce.number().int().min(1).max(50).default(8),
+});
+
+billingRouter.get(
+  '/overview',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING', 'RECEPTIONIST'),
+  asyncHandler(async (req, res) => {
+    const parsed = overviewQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      throw new ApiError(400, 'INVALID_QUERY', 'Invalid billing overview query parameters');
+    }
+    const q = parsed.data;
+
+    const [invoices, claims] = await Promise.all([
+      Invoice.find()
+        .populate('patientId', 'fullName mrn')
+        .sort({ createdAt: -1 })
+        .lean(),
+      InsuranceClaim.find().select('status claimedMinor approvedMinor').lean(),
+    ]);
+
+    const normalizedInvoices = invoices.map((inv) => {
+      const patient = inv.patientId as unknown as { fullName?: string; mrn?: string } | null;
+      return {
+        _id: String(inv._id),
+        invoiceNumber: inv.invoiceNumber,
+        patientName: patient?.fullName ?? 'Unknown Patient',
+        departmentName: inv.departmentName,
+        totalMinor: inv.totalMinor,
+        paidMinor: inv.paidMinor,
+        status: inv.status,
+        dueDate: inv.dueDate,
+        createdAt: (inv as unknown as { createdAt?: Date }).createdAt ?? inv.dueDate,
+        payments: inv.payments ?? [],
+      };
+    });
+
+    const computed = computeBillingOverview(normalizedInvoices, claims);
+    const transactions = filterAndPaginateTransactions(computed.transactions, {
+      search: q.txSearch,
+      method: q.txMethod,
+      status: q.txStatus,
+      page: q.txPage,
+      limit: q.txLimit,
+    });
+
+    const recentInvoices = normalizedInvoices.slice(0, 10).map((inv) => {
+      const balanceMinor = Math.max(0, inv.totalMinor - inv.paidMinor);
+      const isOverdue = inv.status !== 'PAID' && inv.status !== 'REFUNDED' && new Date(inv.dueDate) < new Date();
+      return {
+        _id: inv._id,
+        invoiceNumber: inv.invoiceNumber,
+        patientName: inv.patientName,
+        departmentName: inv.departmentName,
+        invoiceDate: inv.createdAt,
+        dueDate: inv.dueDate,
+        totalMinor: inv.totalMinor,
+        paidMinor: inv.paidMinor,
+        balanceMinor,
+        status: isOverdue ? 'OVERDUE' : inv.status,
+      };
+    });
+
+    res.json({
+      data: {
+        kpis: computed.kpis,
+        charts: computed.charts,
+        transactions,
+        recentInvoices,
+      },
+    });
+  })
+);
 
 billingRouter.get(
   '/invoices',
