@@ -68,65 +68,70 @@ function isTransactionUnsupportedError(err: unknown): boolean {
   );
 }
 
+async function runWithTransactionFallback<T>(
+  work: (txnSession?: mongoose.ClientSession) => Promise<T>
+): Promise<T> {
+  const session = await mongoose.startSession();
+  try {
+    let result!: T;
+    try {
+      await session.withTransaction(async () => {
+        result = await work(session);
+      });
+    } catch (err) {
+      if (err instanceof ApiError || !isTransactionUnsupportedError(err)) {
+        throw err;
+      }
+      result = await work();
+    }
+    return result;
+  } finally {
+    await session.endSession();
+  }
+}
+
 wardRouter.post(
   '/beds/:id/admit',
   authenticate,
   requireRoles('ADMIN', 'DOCTOR', 'NURSE', 'RECEPTIONIST'),
   validateBody(admitSchema),
   asyncHandler(async (req, res) => {
-    const session = await mongoose.startSession();
-    try {
-      let updatedBed: unknown;
-      const executeAdmit = async (txnSession?: mongoose.ClientSession) => {
-        const bedQuery = WardBed.findById(req.params.id);
-        if (txnSession) bedQuery.session(txnSession);
-        const bed = await bedQuery;
-        if (!bed) throw new ApiError(404, 'BED_NOT_FOUND', 'Ward bed not found');
-        if (bed.status !== 'AVAILABLE' && bed.status !== 'available' && bed.status !== 'RESERVED') {
-          throw new ApiError(409, 'BED_OCCUPIED', `Bed ${bed.bedCode} is currently ${bed.status}`);
-        }
-
-        const patientQuery = Patient.findById(req.body.patientId);
-        if (txnSession) patientQuery.session(txnSession);
-        const patient = await patientQuery;
-        if (!patient) throw new ApiError(404, 'PATIENT_NOT_FOUND', 'Patient not found');
-
-        bed.status = 'OCCUPIED';
-        bed.currentPatientId = patient._id as mongoose.Types.ObjectId;
-        bed.admittedAt = new Date();
-        bed.assignedNurseName = req.body.assignedNurseName ?? req.user?.fullName ?? 'On-Duty Nurse';
-        await bed.save(txnSession ? { session: txnSession } : undefined);
-
-        patient.careStatus = 'IPD';
-        await patient.save(txnSession ? { session: txnSession } : undefined);
-        return bed;
-      };
-
-      try {
-        await session.withTransaction(async () => {
-          updatedBed = await executeAdmit(session);
-        });
-      } catch (err) {
-        if (err instanceof ApiError || !isTransactionUnsupportedError(err)) {
-          throw err;
-        }
-        updatedBed = await executeAdmit();
+    const updatedBed = await runWithTransactionFallback(async (txnSession) => {
+      const bedQuery = WardBed.findById(req.params.id);
+      if (txnSession) bedQuery.session(txnSession);
+      const bed = await bedQuery;
+      if (!bed) throw new ApiError(404, 'BED_NOT_FOUND', 'Ward bed not found');
+      if (bed.status !== 'AVAILABLE' && bed.status !== 'available' && bed.status !== 'RESERVED') {
+        throw new ApiError(409, 'BED_OCCUPIED', `Bed ${bed.bedCode} is currently ${bed.status}`);
       }
 
-      await recordAudit({
-        actorId: req.user?.userId,
-        actorName: req.user?.fullName ?? 'Nurse',
-        actorRole: req.user?.role ?? 'NURSE',
-        action: 'ADMIT_PATIENT_TO_BED',
-        entityType: 'WardBed',
-        entityId: String(req.params.id),
-        summary: `Admitted patient ${req.body.patientId} to bed`,
-      });
+      const patientQuery = Patient.findById(req.body.patientId);
+      if (txnSession) patientQuery.session(txnSession);
+      const patient = await patientQuery;
+      if (!patient) throw new ApiError(404, 'PATIENT_NOT_FOUND', 'Patient not found');
 
-      res.json({ data: updatedBed });
-    } finally {
-      await session.endSession();
-    }
+      bed.status = 'OCCUPIED';
+      bed.currentPatientId = patient._id as mongoose.Types.ObjectId;
+      bed.admittedAt = new Date();
+      bed.assignedNurseName = req.body.assignedNurseName ?? req.user?.fullName ?? 'On-Duty Nurse';
+      await bed.save(txnSession ? { session: txnSession } : undefined);
+
+      patient.careStatus = 'IPD';
+      await patient.save(txnSession ? { session: txnSession } : undefined);
+      return bed;
+    });
+
+    await recordAudit({
+      actorId: req.user?.userId,
+      actorName: req.user?.fullName ?? 'Nurse',
+      actorRole: req.user?.role ?? 'NURSE',
+      action: 'ADMIT_PATIENT_TO_BED',
+      entityType: 'WardBed',
+      entityId: String(req.params.id),
+      summary: `Admitted patient ${req.body.patientId} to bed`,
+    });
+
+    res.json({ data: updatedBed });
   })
 );
 
@@ -135,44 +140,44 @@ wardRouter.post(
   authenticate,
   requireRoles('ADMIN', 'DOCTOR', 'NURSE'),
   asyncHandler(async (req, res) => {
-    const session = await mongoose.startSession();
-    try {
-      let updatedBed: unknown;
-      await session.withTransaction(async () => {
-        const bed = await WardBed.findById(req.params.id).session(session);
-        if (!bed) throw new ApiError(404, 'BED_NOT_FOUND', 'Ward bed not found');
-        if (bed.status !== 'OCCUPIED' || !bed.currentPatientId) {
-          throw new ApiError(422, 'BED_NOT_OCCUPIED', 'Bed is not currently occupied');
-        }
+    const updatedBed = await runWithTransactionFallback(async (txnSession) => {
+      const bedQuery = WardBed.findById(req.params.id);
+      if (txnSession) bedQuery.session(txnSession);
+      const bed = await bedQuery;
+      if (!bed) throw new ApiError(404, 'BED_NOT_FOUND', 'Ward bed not found');
+      if (bed.status !== 'OCCUPIED' && bed.status !== 'occupied') {
+        throw new ApiError(409, 'BED_NOT_OCCUPIED', `Bed ${bed.bedCode} is currently ${bed.status}`);
+      }
 
-        const patient = await Patient.findById(bed.currentPatientId).session(session);
+      if (bed.currentPatientId) {
+        const patientQuery = Patient.findById(bed.currentPatientId);
+        if (txnSession) patientQuery.session(txnSession);
+        const patient = await patientQuery;
         if (patient) {
           patient.careStatus = 'DISCHARGED';
-          await patient.save({ session });
+          await patient.save(txnSession ? { session: txnSession } : undefined);
         }
+      }
 
-        bed.status = 'AVAILABLE';
-        bed.currentPatientId = null;
-        bed.admittedAt = null;
-        bed.assignedNurseName = undefined;
-        await bed.save({ session });
-        updatedBed = bed;
-      });
+      bed.status = 'AVAILABLE';
+      bed.currentPatientId = null;
+      bed.admittedAt = null;
+      bed.assignedNurseName = undefined;
+      await bed.save(txnSession ? { session: txnSession } : undefined);
+      return bed;
+    });
 
-      await recordAudit({
-        actorId: req.user?.userId,
-        actorName: req.user?.fullName ?? 'Nurse',
-        actorRole: req.user?.role ?? 'NURSE',
-        action: 'DISCHARGE_BED',
-        entityType: 'WardBed',
-        entityId: String(req.params.id),
-        summary: `Discharged patient and freed bed`,
-      });
+    await recordAudit({
+      actorId: req.user?.userId,
+      actorName: req.user?.fullName ?? 'Nurse',
+      actorRole: req.user?.role ?? 'NURSE',
+      action: 'DISCHARGE_BED',
+      entityType: 'WardBed',
+      entityId: String(req.params.id),
+      summary: `Discharged patient and freed bed`,
+    });
 
-      res.json({ data: updatedBed });
-    } finally {
-      await session.endSession();
-    }
+    res.json({ data: updatedBed });
   })
 );
 
