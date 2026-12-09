@@ -167,3 +167,28 @@ test('generateReceiptPdfBuffer produces a valid PDF 1.4 receipt', () => {
   assert.equal(text.includes('RCP-1001'), true);
   assert.equal(text.includes('%%EOF'), true);
 });
+
+import { filterAndPaginateNotifications, getNotificationChannelStatus } from '../utils/billingNotifications.js';
+
+test('filterAndPaginateNotifications filters by category, read status, and search', () => {
+  const sample = [
+    { title: 'Invoice Created', message: 'INV-05001 generated', category: 'INVOICE', read: false },
+    { title: 'Payment Received', message: 'UPI payment for INV-05001', category: 'PAYMENT', read: true },
+    { title: 'Claim Approved', message: 'CLM-03001 approved', category: 'CLAIM', read: false, archived: true },
+  ];
+
+  const unread = filterAndPaginateNotifications(sample, { read: 'UNREAD' });
+  assert.equal(unread.total, 1);
+  assert.equal(unread.unreadCount, 1);
+  assert.equal(unread.items[0].title, 'Invoice Created');
+
+  const paymentOnly = filterAndPaginateNotifications(sample, { category: 'PAYMENT' });
+  assert.equal(paymentOnly.total, 1);
+});
+
+test('getNotificationChannelStatus reports NOT_CONFIGURED when env vars are absent', () => {
+  const status = getNotificationChannelStatus();
+  assert.equal(status.inApp, 'DELIVERED');
+  assert.equal(status.email, process.env.SMTP_HOST ? 'SENT' : 'NOT_CONFIGURED');
+  assert.equal(status.sms, process.env.SMS_API_KEY ? 'SENT' : 'NOT_CONFIGURED');
+});

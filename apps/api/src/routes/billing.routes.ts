@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { BillingNotification } from '../models/BillingNotification.js';
+import { createBillingNotification, filterAndPaginateNotifications } from '../utils/billingNotifications.js';
 import { generateReceiptPdfBuffer } from '../utils/invoicePdf.js';
 import { validatePaymentAmount, validateRefundAmount } from '../utils/billingMetrics.js';
 import { z } from 'zod';
@@ -124,6 +126,95 @@ billingRouter.get(
         recentInvoices,
       },
     });
+  })
+);
+
+const notificationPrefs = {
+  inApp: true,
+  email: false,
+  sms: false,
+  categories: ['INVOICE', 'PAYMENT', 'REFUND', 'CLAIM', 'REMINDER'],
+  dueReminderDays: 7,
+};
+
+billingRouter.get(
+  '/notifications',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING', 'RECEPTIONIST'),
+  asyncHandler(async (req, res) => {
+    const all = await BillingNotification.find({ archived: false }).sort({ createdAt: -1 }).lean();
+    const result = filterAndPaginateNotifications(all, {
+      search: req.query.q ? String(req.query.q) : undefined,
+      category: req.query.category ? String(req.query.category) : 'ALL',
+      read: req.query.read ? String(req.query.read) : 'ALL',
+      page: Number(req.query.page ?? 1) || 1,
+      limit: Number(req.query.limit ?? 10) || 10,
+    });
+    res.json({ data: result });
+  })
+);
+
+billingRouter.patch(
+  '/notifications/:id/read',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING', 'RECEPTIONIST'),
+  asyncHandler(async (req, res) => {
+    const read = typeof req.body?.read === 'boolean' ? req.body.read : true;
+    const notif = await BillingNotification.findByIdAndUpdate(req.params.id, { read }, { new: true });
+    if (!notif) throw new ApiError(404, 'NOTIFICATION_NOT_FOUND', 'Notification not found');
+    res.json({ data: notif });
+  })
+);
+
+billingRouter.post(
+  '/notifications/mark-all-read',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING', 'RECEPTIONIST'),
+  asyncHandler(async (_req, res) => {
+    await BillingNotification.updateMany({ archived: false, read: false }, { read: true });
+    res.json({ data: { updated: true } });
+  })
+);
+
+billingRouter.delete(
+  '/notifications/:id',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING', 'RECEPTIONIST'),
+  asyncHandler(async (req, res) => {
+    const notif = await BillingNotification.findByIdAndUpdate(req.params.id, { archived: true }, { new: true });
+    if (!notif) throw new ApiError(404, 'NOTIFICATION_NOT_FOUND', 'Notification not found');
+    res.json({ data: { archived: true } });
+  })
+);
+
+billingRouter.get(
+  '/notifications/preferences',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING', 'RECEPTIONIST'),
+  asyncHandler(async (_req, res) => {
+    res.json({
+      data: {
+        ...notificationPrefs,
+        providersConfigured: {
+          email: Boolean(process.env.SMTP_HOST),
+          sms: Boolean(process.env.SMS_API_KEY),
+        },
+      },
+    });
+  })
+);
+
+billingRouter.put(
+  '/notifications/preferences',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING'),
+  asyncHandler(async (req, res) => {
+    if (typeof req.body?.inApp === 'boolean') notificationPrefs.inApp = req.body.inApp;
+    if (typeof req.body?.email === 'boolean') notificationPrefs.email = req.body.email;
+    if (typeof req.body?.sms === 'boolean') notificationPrefs.sms = req.body.sms;
+    if (Array.isArray(req.body?.categories)) notificationPrefs.categories = req.body.categories;
+    if (typeof req.body?.dueReminderDays === 'number') notificationPrefs.dueReminderDays = req.body.dueReminderDays;
+    res.json({ data: notificationPrefs });
   })
 );
 
