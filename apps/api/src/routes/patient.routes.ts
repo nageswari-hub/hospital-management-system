@@ -41,6 +41,57 @@ const careStatusSchema = z.object({
   careStatus: z.enum(['OPD', 'IPD', 'DISCHARGED']),
 });
 
+const myProfileSchema = z.object({
+  fullName: z.string().trim().min(2).optional(),
+  phone: z.string().trim().min(7).optional(),
+  email: z.string().email().optional().or(z.literal('')),
+  address: z.string().trim().min(3).optional(),
+  emergencyContact: z
+    .object({
+      name: z.string().trim().min(2),
+      relation: z.string().trim().min(2),
+      phone: z.string().trim().min(7),
+    })
+    .optional(),
+  insurance: z
+    .object({
+      provider: z.string().trim().min(2),
+      policyNumber: z.string().trim().min(2),
+    })
+    .optional(),
+});
+
+patientRouter.patch(
+  '/my-profile',
+  authenticate,
+  requireRoles('PATIENT'),
+  validateBody(myProfileSchema),
+  asyncHandler(async (req, res) => {
+    if (!req.user?.patientId) {
+      throw new ApiError(403, 'FORBIDDEN', 'Patient identity not linked');
+    }
+
+    const patient = await Patient.findByIdAndUpdate(
+      req.user.patientId,
+      { $set: req.body },
+      { new: true }
+    ).lean();
+    if (!patient) throw new ApiError(404, 'PATIENT_NOT_FOUND', 'Patient not found');
+
+    await recordAudit({
+      actorId: req.user.userId,
+      actorName: req.user.fullName ?? 'Patient',
+      actorRole: 'PATIENT',
+      action: 'UPDATE_PATIENT_PROFILE',
+      entityType: 'Patient',
+      entityId: String(patient._id),
+      summary: `Patient ${patient.mrn} updated profile details`,
+    });
+
+    res.json({ data: patient });
+  })
+);
+
 patientRouter.get(
   '/',
   authenticate,
