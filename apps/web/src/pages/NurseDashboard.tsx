@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Activity, BedDouble, HeartPulse, LogOut, Plus } from 'lucide-react';
+import { Activity, BedDouble, HeartPulse, Loader2, LogOut, Plus, Search } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { KpiCard } from '../components/KpiCard';
 import { StatusBadge } from '../components/StatusBadge';
@@ -14,6 +14,10 @@ export function NurseDashboard() {
   const [vitals, setVitals] = useState<VitalRecordItem[]>([]);
   const [admitBed, setAdmitBed] = useState<WardBedRecord | null>(null);
   const [selectedPatientId, setSelectedPatientId] = useState('');
+  const [admitPatientSearch, setAdmitPatientSearch] = useState('');
+  const [assignedNurseName, setAssignedNurseName] = useState('');
+  const [admitting, setAdmitting] = useState(false);
+  const [admitError, setAdmitError] = useState('');
   const [vitalModal, setVitalModal] = useState(false);
   const [vitalForm, setVitalForm] = useState({
     patientId: '',
@@ -47,15 +51,67 @@ export function NurseDashboard() {
     load().catch(console.error);
   }, []);
 
+  function openAdmitModal(bed: WardBedRecord) {
+    setAdmitError('');
+    setAdmitPatientSearch('');
+    setAssignedNurseName('');
+    setAdmitBed(bed);
+  }
+
+  function closeAdmitModal() {
+    if (admitting) return;
+    setAdmitError('');
+    setAdmitPatientSearch('');
+    setAssignedNurseName('');
+    setAdmitBed(null);
+  }
+
+  const normalizedAdmitSearch = admitPatientSearch.trim().toLowerCase();
+  const filteredAdmitPatients = normalizedAdmitSearch
+    ? patients.filter(
+        (p) =>
+          p.fullName.toLowerCase().includes(normalizedAdmitSearch) ||
+          p.mrn.toLowerCase().includes(normalizedAdmitSearch) ||
+          p.phone.toLowerCase().includes(normalizedAdmitSearch)
+      )
+    : patients;
+
+  const resolvedAdmitPatientId = filteredAdmitPatients.some((p) => p._id === selectedPatientId)
+    ? selectedPatientId
+    : filteredAdmitPatients[0]?._id ?? '';
+
   async function handleAdmit(e: FormEvent) {
     e.preventDefault();
-    if (!admitBed) return;
-    await apiRequest(`/wards/beds/${admitBed._id}/admit`, {
-      method: 'POST',
-      body: JSON.stringify({ patientId: selectedPatientId }),
-    });
-    setAdmitBed(null);
-    await load();
+    if (!admitBed || admitting) return;
+    if (!resolvedAdmitPatientId) {
+      setAdmitError('Please select a patient to admit.');
+      return;
+    }
+
+    setAdmitError('');
+    setAdmitting(true);
+    try {
+      const payload: { patientId: string; assignedNurseName?: string } = {
+        patientId: resolvedAdmitPatientId,
+      };
+      const trimmedNurse = assignedNurseName.trim();
+      if (trimmedNurse) {
+        payload.assignedNurseName = trimmedNurse;
+      }
+
+      await apiRequest(`/wards/beds/${admitBed._id}/admit`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      setAdmitBed(null);
+      setAdmitPatientSearch('');
+      setAssignedNurseName('');
+      await load();
+    } catch (err) {
+      setAdmitError((err as Error).message || 'Failed to admit patient to bed.');
+    } finally {
+      setAdmitting(false);
+    }
   }
 
   async function handleDischarge(bedId: string) {
@@ -150,16 +206,16 @@ export function NurseDashboard() {
               </div>
 
               <div className="mt-3 pt-2">
-                {bed.status === 'AVAILABLE' && (
+                {String(bed.status).toUpperCase() === 'AVAILABLE' && (
                   <button
                     type="button"
-                    onClick={() => setAdmitBed(bed)}
+                    onClick={() => openAdmitModal(bed)}
                     className="w-full py-1.5 rounded-lg bg-[#0F2942] hover:bg-slate-800 text-white text-xs font-semibold"
                   >
                     Admit Patient
                   </button>
                 )}
-                {bed.status === 'OCCUPIED' && (
+                {String(bed.status).toUpperCase() === 'OCCUPIED' && (
                   <button
                     type="button"
                     onClick={() => handleDischarge(bed._id)}
@@ -213,24 +269,82 @@ export function NurseDashboard() {
       </div>
 
       {/* Admit Modal */}
-      <Modal open={!!admitBed} title={`Admit Patient to ${admitBed?.bedCode ?? ''}`} onClose={() => setAdmitBed(null)}>
+      <Modal
+        open={!!admitBed}
+        title={admitBed ? `Admit Patient to ${admitBed.bedCode} (${admitBed.wardType})` : 'Admit Patient'}
+        onClose={closeAdmitModal}
+      >
         <form onSubmit={handleAdmit} className="space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Select Patient</label>
+          {admitBed && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+              <div>
+                <span className="font-mono font-bold text-slate-900">{admitBed.bedCode}</span>
+                {admitBed.wardName && <span className="text-slate-600 ml-2">• {admitBed.wardName}</span>}
+                {admitBed.floor && <span className="text-slate-500 ml-2">• {admitBed.floor}</span>}
+              </div>
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                {admitBed.wardType}
+              </span>
+            </div>
+          )}
+
+          {admitError && (
+            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+              {admitError}
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <label className="block text-xs font-medium text-slate-700">Search & Select Patient *</label>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Search by patient name, MRN, or phone..."
+                value={admitPatientSearch}
+                onChange={(e) => setAdmitPatientSearch(e.target.value)}
+                className="w-full pl-8 pr-3 py-2 rounded-lg border border-slate-300 text-xs"
+              />
+            </div>
             <select
-              value={selectedPatientId}
+              value={resolvedAdmitPatientId}
               onChange={(e) => setSelectedPatientId(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+              disabled={filteredAdmitPatients.length === 0 || admitting}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white disabled:bg-slate-100"
             >
-              {patients.map((p) => (
-                <option key={p._id} value={p._id}>
-                  {p.fullName} ({p.mrn}) — {p.careStatus}
-                </option>
-              ))}
+              {filteredAdmitPatients.length === 0 ? (
+                <option value="">No matching patients found</option>
+              ) : (
+                filteredAdmitPatients.map((p) => (
+                  <option key={p._id} value={p._id}>
+                    {p.fullName} ({p.mrn}) — {p.careStatus}
+                  </option>
+                ))
+              )}
             </select>
           </div>
-          <button type="submit" className="w-full py-2.5 rounded-xl bg-teal-600 text-white text-sm font-semibold">
-            Confirm Admission (Atomic Transaction)
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Assigned Nurse Name <span className="text-slate-400 font-normal">(optional)</span>
+            </label>
+            <input
+              type="text"
+              placeholder="Defaults to current logged-in nurse if left blank"
+              value={assignedNurseName}
+              onChange={(e) => setAssignedNurseName(e.target.value)}
+              disabled={admitting}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={admitting || !resolvedAdmitPatientId}
+            className="w-full py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
+          >
+            {admitting && <Loader2 className="w-4 h-4 animate-spin" />}
+            {admitting ? 'Admitting Patient...' : 'Confirm Admission (Atomic Transaction)'}
           </button>
         </form>
       </Modal>
