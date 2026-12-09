@@ -85,9 +85,24 @@ const sampleClaims: BillingClaimInput[] = [
 test('calculateInvoiceTotals computes multiple line items with fixed discount and tax', () => {
   const result = calculateInvoiceTotals(
     [
-      { category: 'CONSULTATION', description: 'OPD Visit', qty: 1, unitPriceMinor: 100000 },
-      { category: 'LAB', description: 'CBC', qty: 2, unitPriceMinor: 25000 },
-      { category: 'EMERGENCY', description: 'ER Triage', qty: 1, unitPriceMinor: 50000 },
+      {
+        category: 'CONSULTATION',
+        description: 'OPD Visit',
+        qty: 1,
+        unitPriceMinor: 100000,
+      },
+      {
+        category: 'LAB',
+        description: 'CBC',
+        qty: 2,
+        unitPriceMinor: 25000,
+      },
+      {
+        category: 'EMERGENCY',
+        description: 'ER Triage',
+        qty: 1,
+        unitPriceMinor: 50000,
+      },
     ],
     'FIXED',
     20000,
@@ -102,7 +117,14 @@ test('calculateInvoiceTotals computes multiple line items with fixed discount an
 
 test('calculateInvoiceTotals computes percentage discount and caps at subtotal', () => {
   const result = calculateInvoiceTotals(
-    [{ category: 'PROCEDURE', description: 'Minor Surgery', qty: 1, unitPriceMinor: 100000 }],
+    [
+      {
+        category: 'PROCEDURE',
+        description: 'Minor Surgery',
+        qty: 1,
+        unitPriceMinor: 100000,
+      },
+    ],
     'PERCENT',
     10,
     10
@@ -115,18 +137,37 @@ test('calculateInvoiceTotals computes percentage discount and caps at subtotal',
 });
 
 test('computeBillingOverview excludes CANCELLED invoices from revenue and outstanding dues', () => {
-  const result = computeBillingOverview(sampleInvoices, sampleClaims, fixedNow);
+  const result = computeBillingOverview(
+    sampleInvoices,
+    sampleClaims,
+    fixedNow
+  );
 
   assert.equal(result.kpis.totalRevenueMinor, 400000);
   assert.equal(result.kpis.outstandingAmountMinor, 370000);
-  const byLabel = new Map(result.charts.paymentStatusOverview.map((s) => [s.label, s.count]));
+
+  const byLabel = new Map(
+    result.charts.paymentStatusOverview.map((status) => [
+      status.label,
+      status.count,
+    ])
+  );
+
   assert.equal(byLabel.get('Cancelled'), 1);
   assert.equal(byLabel.get('Overdue'), 1);
 });
 
 test('filterAndPaginateTransactions filters by search and method', () => {
-  const result = computeBillingOverview(sampleInvoices, sampleClaims, fixedNow);
-  const upiOnly = filterAndPaginateTransactions(result.transactions, { method: 'UPI' });
+  const result = computeBillingOverview(
+    sampleInvoices,
+    sampleClaims,
+    fixedNow
+  );
+
+  const upiOnly = filterAndPaginateTransactions(result.transactions, {
+    method: 'UPI',
+  });
+
   assert.equal(upiOnly.total, 1);
   assert.equal(upiOnly.items[0].transactionId, 'TXN-1001');
 });

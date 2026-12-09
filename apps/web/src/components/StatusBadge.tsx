@@ -27,6 +27,8 @@ const COLOR_MAP: Record<string, string> = {
   // Alerts / critical / occupied / unpaid
   OCCUPIED: 'bg-rose-50 text-rose-700 border-rose-200',
   UNPAID: 'bg-rose-50 text-rose-700 border-rose-200',
+  OVERDUE: 'bg-rose-100 text-rose-800 border-rose-300 font-semibold',
+  REFUNDED: 'bg-slate-100 text-slate-600 border-slate-200',
   CRITICAL: 'bg-rose-100 text-rose-800 border-rose-300 font-semibold',
   HIGH: 'bg-orange-50 text-orange-700 border-orange-200',
   LOW: 'bg-amber-50 text-amber-700 border-amber-200',
