@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { AuditLog } from '../models/AuditLog.js';
+import { BillingSettings } from '../models/BillingSettings.js';
 import { generateReceiptPdfBuffer } from '../utils/invoicePdf.js';
 import { validatePaymentAmount, validateRefundAmount } from '../utils/billingMetrics.js';
 import { z } from 'zod';
@@ -124,6 +126,80 @@ billingRouter.get(
         recentInvoices,
       },
     });
+  })
+);
+
+const updateSettingsSchema = z.object({
+  hospitalName: z.string().trim().min(2),
+  hospitalAddress: z.string().trim().min(3),
+  contactEmail: z.string().email(),
+  contactPhone: z.string().trim().min(7),
+  taxEnabled: z.boolean(),
+  defaultTaxPct: z.number().min(0).max(30),
+  invoicePrefix: z.string().trim().min(2).max(10),
+  nextSequenceNumber: z.number().int().min(1),
+  defaultDueDays: z.number().int().min(1).max(90),
+  currency: z.enum(['INR', 'USD', 'EUR']).default('INR'),
+  enabledPaymentMethods: z.array(z.string()).min(1),
+});
+
+billingRouter.get(
+  '/settings',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING'),
+  asyncHandler(async (_req, res) => {
+    let settings: Record<string, unknown> | null = await BillingSettings.findOne({ key: 'DEFAULT' }).lean();
+    if (!settings) {
+      settings = (await BillingSettings.create({ key: 'DEFAULT' })).toObject() as unknown as Record<string, unknown>;
+    }
+    res.json({
+      data: {
+        ...settings,
+        gatewayConfigured: Boolean(process.env.PAYMENT_GATEWAY_KEY),
+      },
+    });
+  })
+);
+
+billingRouter.put(
+  '/settings',
+  authenticate,
+  requireRoles('ADMIN'),
+  validateBody(updateSettingsSchema),
+  asyncHandler(async (req, res) => {
+    const actor = req.user?.fullName ?? 'Admin';
+    const settings = await BillingSettings.findOneAndUpdate(
+      { key: 'DEFAULT' },
+      { ...req.body, updatedByName: actor },
+      { new: true, upsert: true }
+    );
+
+    await recordAudit({
+      actorId: req.user?.userId,
+      actorName: actor,
+      actorRole: req.user?.role ?? 'ADMIN',
+      action: 'UPDATE_BILLING_SETTINGS',
+      entityType: 'BillingSettings',
+      entityId: String(settings._id),
+      summary: `Updated billing settings (prefix: ${settings.invoicePrefix}, tax: ${settings.taxEnabled ? `${settings.defaultTaxPct}%` : 'disabled'})`,
+    });
+
+    res.json({ data: settings });
+  })
+);
+
+billingRouter.get(
+  '/audit-logs',
+  authenticate,
+  requireRoles('ADMIN', 'BILLING'),
+  asyncHandler(async (_req, res) => {
+    const logs = await AuditLog.find({
+      entityType: { $in: ['Invoice', 'InsuranceClaim', 'InsuranceProvider', 'BillingSettings'] },
+    })
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .lean();
+    res.json({ data: logs });
   })
 );
 
