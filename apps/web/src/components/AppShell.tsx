@@ -1,11 +1,17 @@
-import { useState, type ReactNode } from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
+import { useEffect, useState, type ReactNode } from 'react';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
+  BarChart3,
   BedDouble,
+  Bell,
   CalendarClock,
+  ChevronDown,
+  ChevronRight,
   CreditCard,
   Database,
+  FileCheck2,
+  FileText,
   FlaskConical,
   HeartPulse,
   Layers,
@@ -13,9 +19,12 @@ import {
   LogOut,
   Menu,
   Pill,
+  Receipt,
+  Settings,
   ShieldCheck,
   Stethoscope,
   UserCheck,
+  Users,
   X,
 } from 'lucide-react';
 import { ROLE_HOME, useAuth } from '../context/AuthContext';
@@ -38,6 +47,17 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Billing & Claims', to: '/dashboard/billing', icon: CreditCard, roles: ['ADMIN', 'BILLING', 'RECEPTIONIST'] },
   { label: 'Patient Portal', to: '/dashboard/patient', icon: HeartPulse, roles: ['ADMIN', 'PATIENT'] },
   { label: 'Phases & Tech Stack', to: '/architecture', icon: Layers, roles: ['ADMIN', 'DOCTOR', 'NURSE', 'RECEPTIONIST', 'LAB_TECH', 'PHARMACIST', 'BILLING', 'PATIENT'] },
+];
+
+const BILLING_SUBMENU: NavItem[] = [
+  { label: 'Dashboard Overview', to: '/dashboard/billing', icon: LayoutDashboard, roles: ['ADMIN', 'BILLING', 'RECEPTIONIST'] },
+  { label: 'Patient Billing', to: '/dashboard/billing/patients', icon: Users, roles: ['ADMIN', 'BILLING', 'RECEPTIONIST'] },
+  { label: 'Invoice Management', to: '/dashboard/billing/invoices', icon: FileText, roles: ['ADMIN', 'BILLING', 'RECEPTIONIST'] },
+  { label: 'Payment Management', to: '/dashboard/billing/payments', icon: Receipt, roles: ['ADMIN', 'BILLING', 'RECEPTIONIST'] },
+  { label: 'Insurance & TPA Claims', to: '/dashboard/billing/claims', icon: FileCheck2, roles: ['ADMIN', 'BILLING', 'RECEPTIONIST'] },
+  { label: 'Financial Reports & Analytics', to: '/dashboard/billing/analytics', icon: BarChart3, roles: ['ADMIN', 'BILLING'] },
+  { label: 'Billing Notifications', to: '/dashboard/billing/notifications', icon: Bell, roles: ['ADMIN', 'BILLING', 'RECEPTIONIST'] },
+  { label: 'Settings & Security', to: '/dashboard/billing/settings', icon: Settings, roles: ['ADMIN', 'BILLING'] },
 ];
 
 const ALL_ROLES: Array<{ role: UserRole; label: string }> = [
@@ -64,10 +84,18 @@ export function AppShell({
 }) {
   const { user, demoLogin, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
+  const isBillingRoute = location.pathname.startsWith('/dashboard/billing');
+  const [billingExpanded, setBillingExpanded] = useState(isBillingRoute);
+
+  useEffect(() => {
+    if (isBillingRoute) setBillingExpanded(true);
+  }, [isBillingRoute]);
 
   const visibleNav = NAV_ITEMS.filter((item) => (user ? item.roles.includes(user.role) : false));
+  const visibleBillingSubmenu = BILLING_SUBMENU.filter((item) => (user ? item.roles.includes(user.role) : false));
 
   async function handleRoleSwitch(role: UserRole) {
     setSwitching(true);
@@ -120,6 +148,61 @@ export function AppShell({
           </div>
           {visibleNav.map((item) => {
             const Icon = item.icon;
+            if (item.to === '/dashboard/billing') {
+              return (
+                <div key={item.to} className="space-y-1">
+                  <button
+                    type="button"
+                    aria-expanded={billingExpanded}
+                    onClick={() => setBillingExpanded((prev) => !prev)}
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+                      isBillingRoute
+                        ? 'bg-teal-600/20 text-teal-200 border border-teal-500/30'
+                        : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-3 min-w-0">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {billingExpanded ? (
+                      <ChevronDown className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <ChevronRight className="w-4 h-4 shrink-0" />
+                    )}
+                  </button>
+                  <div
+                    className={`overflow-hidden transition-all duration-200 ${
+                      billingExpanded ? 'max-h-96 opacity-100' : 'max-h-0 opacity-0'
+                    }`}
+                  >
+                    <div className="pl-4 pr-1 py-1 space-y-0.5 border-l border-white/15 ml-4">
+                      {visibleBillingSubmenu.map((sub) => {
+                        const SubIcon = sub.icon;
+                        return (
+                          <NavLink
+                            key={sub.to}
+                            to={sub.to}
+                            end={sub.to === '/dashboard/billing'}
+                            onClick={() => setSidebarOpen(false)}
+                            className={({ isActive }) =>
+                              `flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors ${
+                                isActive
+                                  ? 'bg-teal-600 text-white shadow-xs'
+                                  : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                              }`
+                            }
+                          >
+                            <SubIcon className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">{sub.label}</span>
+                          </NavLink>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              );
+            }
             return (
               <NavLink
                 key={item.to}
@@ -134,7 +217,7 @@ export function AppShell({
                 }
               >
                 <Icon className="w-4 h-4 shrink-0" />
-                <span>{item.label}</span>
+                <span className="truncate">{item.label}</span>
               </NavLink>
             );
           })}

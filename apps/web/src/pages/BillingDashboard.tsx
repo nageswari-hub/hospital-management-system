@@ -29,7 +29,20 @@ import type {
 
 type RevenueRange = 'daily' | 'weekly' | 'monthly';
 
-export function BillingDashboard() {
+import { PaymentManagementPanel } from '../components/PaymentManagementPanel';
+import { BillingSettingsPanel } from '../components/BillingSettingsPanel';
+
+export type BillingSection =
+  | 'overview'
+  | 'patient-billing'
+  | 'invoices'
+  | 'payments'
+  | 'claims'
+  | 'analytics'
+  | 'notifications'
+  | 'settings';
+
+export function BillingDashboard({ section = 'overview' }: { section?: BillingSection }) {
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
   const [billingOverview, setBillingOverview] = useState<BillingOverviewData | null>(null);
   const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
@@ -177,6 +190,21 @@ export function BillingDashboard() {
       subtitle="Real-time hospital revenue analytics, payment ledger, and TPA insurance claims overview"
       dbStatus={overview?.dbStatus}
     >
+      {section === 'payments' ? (
+        <PaymentManagementPanel invoices={invoices} onRefresh={load} />
+      ) : section === 'settings' ? (
+        <BillingSettingsPanel />
+      ) : section !== 'overview' ? (
+        <div className="bg-white rounded-xl border border-slate-200 p-8 text-center space-y-2 shadow-xs">
+          <h3 className="text-base font-semibold text-slate-900 capitalize">
+            {section.replace('-', ' ')} Module
+          </h3>
+          <p className="text-xs text-slate-500">
+            This Billing &amp; Claims module is wired to its route and ready for feature activation.
+          </p>
+        </div>
+      ) : (
+        <>
       {error && (
         <div
           role="alert"
@@ -594,6 +622,9 @@ export function BillingDashboard() {
           </div>
         )}
       </div>
+
+        </>
+      )}
 
       {/* Collect Payment Modal */}
       <Modal open={!!payInvoice} title={`Record Payment — ${payInvoice?.invoiceNumber ?? ''}`} onClose={() => setPayInvoice(null)}>
