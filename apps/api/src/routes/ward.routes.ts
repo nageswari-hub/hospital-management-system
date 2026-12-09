@@ -56,6 +56,18 @@ wardRouter.get(
   })
 );
 
+function isTransactionUnsupportedError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: number; codeName?: string; message?: string };
+  if (e.code === 20 || e.codeName === 'IllegalOperation') return true;
+  const msg = e.message ?? '';
+  return (
+    msg.includes('Transaction numbers are only allowed on a replica set') ||
+    msg.includes('Sessions are not supported') ||
+    msg.includes('does not support transactions')
+  );
+}
+
 wardRouter.post(
   '/beds/:id/admit',
   authenticate,
@@ -65,26 +77,41 @@ wardRouter.post(
     const session = await mongoose.startSession();
     try {
       let updatedBed: unknown;
-      await session.withTransaction(async () => {
-        const bed = await WardBed.findById(req.params.id).session(session);
+      const executeAdmit = async (txnSession?: mongoose.ClientSession) => {
+        const bedQuery = WardBed.findById(req.params.id);
+        if (txnSession) bedQuery.session(txnSession);
+        const bed = await bedQuery;
         if (!bed) throw new ApiError(404, 'BED_NOT_FOUND', 'Ward bed not found');
-        if (bed.status !== 'AVAILABLE' && bed.status !== 'RESERVED') {
+        if (bed.status !== 'AVAILABLE' && bed.status !== 'available' && bed.status !== 'RESERVED') {
           throw new ApiError(409, 'BED_OCCUPIED', `Bed ${bed.bedCode} is currently ${bed.status}`);
         }
 
-        const patient = await Patient.findById(req.body.patientId).session(session);
+        const patientQuery = Patient.findById(req.body.patientId);
+        if (txnSession) patientQuery.session(txnSession);
+        const patient = await patientQuery;
         if (!patient) throw new ApiError(404, 'PATIENT_NOT_FOUND', 'Patient not found');
 
         bed.status = 'OCCUPIED';
         bed.currentPatientId = patient._id as mongoose.Types.ObjectId;
         bed.admittedAt = new Date();
         bed.assignedNurseName = req.body.assignedNurseName ?? req.user?.fullName ?? 'On-Duty Nurse';
-        await bed.save({ session });
+        await bed.save(txnSession ? { session: txnSession } : undefined);
 
         patient.careStatus = 'IPD';
-        await patient.save({ session });
-        updatedBed = bed;
-      });
+        await patient.save(txnSession ? { session: txnSession } : undefined);
+        return bed;
+      };
+
+      try {
+        await session.withTransaction(async () => {
+          updatedBed = await executeAdmit(session);
+        });
+      } catch (err) {
+        if (err instanceof ApiError || !isTransactionUnsupportedError(err)) {
+          throw err;
+        }
+        updatedBed = await executeAdmit();
+      }
 
       await recordAudit({
         actorId: req.user?.userId,
