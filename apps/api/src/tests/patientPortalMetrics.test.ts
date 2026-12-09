@@ -39,3 +39,24 @@ test('computePatientPortalSummary computes KPIs and chronological activities', (
   assert.equal(res.activities.length, 6);
   assert.equal(res.activities[0].type, 'APPOINTMENT');
 });
+
+import { computeProfileCompletion, validateProfilePhoto } from '../utils/patientPortalMetrics.js';
+
+test('computeProfileCompletion calculates percentage and missing fields', () => {
+  const res = computeProfileCompletion({
+    fullName: 'Arjun Reddy',
+    phone: '9876543210',
+    email: '',
+    address: 'Hyderabad',
+    bloodGroup: 'O+',
+  });
+  assert.equal(res.percentage, 57);
+  assert.equal(res.missingFields.includes('Email Address'), true);
+  assert.equal(res.missingFields.includes('Emergency Contact'), true);
+});
+
+test('validateProfilePhoto enforces allowed image types and 2MB limit', () => {
+  assert.equal(validateProfilePhoto('image/png', 1024).valid, true);
+  assert.equal(validateProfilePhoto('application/pdf', 1024).valid, false);
+  assert.equal(validateProfilePhoto('image/jpeg', 3 * 1024 * 1024).valid, false);
+});

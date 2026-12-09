@@ -94,3 +94,49 @@ export function computePatientPortalSummary(data: PortalSummaryInput, now: Date 
     activities: activities.slice(0, 8),
   };
 }
+
+export function computeProfileCompletion(patient: {
+  fullName?: string;
+  phone?: string;
+  email?: string;
+  address?: string;
+  bloodGroup?: string;
+  emergencyContact?: { name?: string; phone?: string };
+  insurance?: { provider?: string; policyNumber?: string };
+}) {
+  const checks: Array<{ key: string; label: string; ok: boolean }> = [
+    { key: 'fullName', label: 'Full Name', ok: Boolean(patient.fullName?.trim()) },
+    { key: 'phone', label: 'Phone Number', ok: Boolean(patient.phone?.trim()) },
+    { key: 'email', label: 'Email Address', ok: Boolean(patient.email?.trim()) },
+    { key: 'address', label: 'Address', ok: Boolean(patient.address?.trim()) },
+    { key: 'bloodGroup', label: 'Blood Group', ok: Boolean(patient.bloodGroup?.trim()) },
+    {
+      key: 'emergencyContact',
+      label: 'Emergency Contact',
+      ok: Boolean(patient.emergencyContact?.name?.trim() && patient.emergencyContact?.phone?.trim()),
+    },
+    {
+      key: 'insurance',
+      label: 'Insurance Details',
+      ok: Boolean(patient.insurance?.provider?.trim() && patient.insurance?.policyNumber?.trim()),
+    },
+  ];
+
+  const completed = checks.filter((c) => c.ok).length;
+  const percentage = Math.round((completed / checks.length) * 100);
+  const missingFields = checks.filter((c) => !c.ok).map((c) => c.label);
+  return { percentage, missingFields };
+}
+
+const ALLOWED_PHOTO_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
+
+export function validateProfilePhoto(mimeType: string, sizeBytes: number): { valid: boolean; reason?: string } {
+  if (!ALLOWED_PHOTO_TYPES.has(mimeType)) {
+    return { valid: false, reason: 'Unsupported image format. Allowed: PNG, JPEG, WEBP' };
+  }
+  if (!Number.isFinite(sizeBytes) || sizeBytes <= 0 || sizeBytes > MAX_PHOTO_BYTES) {
+    return { valid: false, reason: 'Photo size must be between 1 byte and 2 MB' };
+  }
+  return { valid: true };
+}
