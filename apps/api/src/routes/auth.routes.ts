@@ -193,3 +193,21 @@ authRouter.get(
     res.json({ data: req.user });
   })
 );
+
+authRouter.post(
+  '/logout',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    await recordAudit({
+      actorId: req.user?.userId,
+      actorName: req.user?.fullName ?? 'User',
+      actorRole: req.user?.role ?? 'UNKNOWN',
+      action: 'LOGOUT',
+      entityType: 'User',
+      entityId: req.user?.userId ?? 'unknown',
+      summary: `${req.user?.fullName ?? 'User'} (${req.user?.role}) signed out`,
+    });
+
+    res.json({ data: { signedOut: true } });
+  })
+);
