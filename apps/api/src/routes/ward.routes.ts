@@ -197,11 +197,18 @@ wardRouter.get(
   authenticate,
   requireRoles('ADMIN', 'DOCTOR', 'NURSE'),
   asyncHandler(async (req, res) => {
-    const filter = req.query.patientId ? { patientId: req.query.patientId } : {};
+    const filter: Record<string, unknown> = {};
+    const patientId = typeof req.query.patientId === 'string' ? req.query.patientId.trim() : '';
+    if (patientId) filter.patientId = patientId;
+
+    const rawLimit = Number(req.query.limit ?? 50);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(200, Math.floor(rawLimit)) : 50;
+
     const vitals = await VitalRecord.find(filter)
-      .populate('patientId', 'mrn fullName careStatus')
-      .sort({ createdAt: -1 })
-      .limit(50)
+      .populate('patientId', 'mrn fullName gender bloodGroup careStatus')
+      .populate('recordedBy', 'fullName role')
+      .sort({ recordedAt: -1, createdAt: -1 })
+      .limit(limit)
       .lean();
     res.json({ data: vitals });
   })
