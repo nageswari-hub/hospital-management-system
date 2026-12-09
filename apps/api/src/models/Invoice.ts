@@ -1,7 +1,7 @@
 import mongoose, { Schema, type Document } from 'mongoose';
 
 export interface IInvoiceItem {
-  category: 'CONSULTATION' | 'BED' | 'LAB' | 'PHARMACY' | 'PROCEDURE';
+  category: 'CONSULTATION' | 'BED' | 'LAB' | 'PHARMACY' | 'PROCEDURE' | 'EMERGENCY';
   description: string;
   qty: number;
   unitPriceMinor: number;
@@ -9,11 +9,20 @@ export interface IInvoiceItem {
 }
 
 export interface IPaymentEntry {
-  method: 'CASH' | 'CARD' | 'UPI' | 'INSURANCE' | 'ONLINE_GATEWAY';
+  method: 'CASH' | 'CARD' | 'DEBIT_CARD' | 'CREDIT_CARD' | 'UPI' | 'INSURANCE' | 'ONLINE_GATEWAY';
   amountMinor: number;
   referenceId: string;
+  receiptNumber?: string;
+  status?: 'PENDING' | 'SUCCESS' | 'FAILED' | 'REFUNDED';
   paidAt: Date;
   recordedByName: string;
+  notes?: string;
+  refundedMinor?: number;
+  refundReason?: string;
+  refundedAt?: Date;
+  refundedByName?: string;
+  verifiedAt?: Date;
+  verifiedByName?: string;
 }
 
 export interface IInvoice extends Document {
@@ -26,9 +35,14 @@ export interface IInvoice extends Document {
   discountMinor: number;
   totalMinor: number;
   paidMinor: number;
-  status: 'UNPAID' | 'PARTIAL' | 'PAID' | 'REFUNDED';
+  status: 'DRAFT' | 'UNPAID' | 'PARTIAL' | 'PAID' | 'REFUNDED' | 'CANCELLED';
   payments: IPaymentEntry[];
   dueDate: Date;
+  notes?: string;
+  cancelledReason?: string;
+  cancelledByName?: string;
+  cancelledAt?: Date;
+  updatedByName?: string;
 }
 
 const invoiceSchema = new Schema<IInvoice>(
@@ -40,7 +54,7 @@ const invoiceSchema = new Schema<IInvoice>(
       {
         category: {
           type: String,
-          enum: ['CONSULTATION', 'BED', 'LAB', 'PHARMACY', 'PROCEDURE'],
+          enum: ['CONSULTATION', 'BED', 'LAB', 'PHARMACY', 'PROCEDURE', 'EMERGENCY'],
           required: true,
         },
         description: { type: String, required: true },
@@ -54,21 +68,43 @@ const invoiceSchema = new Schema<IInvoice>(
     discountMinor: { type: Number, required: true, min: 0, default: 0 },
     totalMinor: { type: Number, required: true, min: 0 },
     paidMinor: { type: Number, required: true, min: 0, default: 0 },
-    status: { type: String, enum: ['UNPAID', 'PARTIAL', 'PAID', 'REFUNDED'], default: 'UNPAID' },
+    status: {
+      type: String,
+      enum: ['DRAFT', 'UNPAID', 'PARTIAL', 'PAID', 'REFUNDED', 'CANCELLED'],
+      default: 'UNPAID',
+    },
     payments: [
       {
         method: {
           type: String,
-          enum: ['CASH', 'CARD', 'UPI', 'INSURANCE', 'ONLINE_GATEWAY'],
+          enum: ['CASH', 'CARD', 'DEBIT_CARD', 'CREDIT_CARD', 'UPI', 'INSURANCE', 'ONLINE_GATEWAY'],
           required: true,
         },
         amountMinor: { type: Number, required: true, min: 1 },
         referenceId: { type: String, required: true },
+        receiptNumber: { type: String },
+        status: {
+          type: String,
+          enum: ['PENDING', 'SUCCESS', 'FAILED', 'REFUNDED'],
+          default: 'SUCCESS',
+        },
         paidAt: { type: Date, default: Date.now },
         recordedByName: { type: String, required: true },
+        notes: { type: String },
+        refundedMinor: { type: Number, default: 0 },
+        refundReason: { type: String },
+        refundedAt: { type: Date },
+        refundedByName: { type: String },
+        verifiedAt: { type: Date },
+        verifiedByName: { type: String },
       },
     ],
     dueDate: { type: Date, required: true },
+    notes: { type: String, trim: true },
+    cancelledReason: { type: String, trim: true },
+    cancelledByName: { type: String, trim: true },
+    cancelledAt: { type: Date },
+    updatedByName: { type: String, trim: true },
   },
   { timestamps: true }
 );

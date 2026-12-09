@@ -1,42 +1,49 @@
 import { Router } from 'express';
-import {
-  canTransitionClaimStatus,
-  computeClaimsDashboardMetrics,
-  validateClaimDocument,
-} from '../utils/billingMetrics.js';
 import { z } from 'zod';
-import { authenticate, requireRoles } from '../middleware/auth.js';
-import { validateBody } from '../middleware/validate.js';
-import { ApiError, asyncHandler } from '../middleware/errorHandler.js';
 import { Invoice } from '../models/Invoice.js';
 import { InsuranceClaim } from '../models/InsuranceClaim.js';
 import { InsuranceProvider } from '../models/InsuranceProvider.js';
+import { authenticate, requireRoles } from '../middleware/auth.js';
+import { validateBody } from '../middleware/validate.js';
+import { ApiError, asyncHandler } from '../middleware/errorHandler.js';
+import {
+  canTransitionClaimStatus,
+  computeBillingOverview,
+  computeClaimsDashboardMetrics,
+  filterAndPaginateTransactions,
+  validateClaimDocument,
+} from '../utils/billingMetrics.js';
 import { recordAudit } from '../utils/audit.js';
-import { computeBillingOverview, filterAndPaginateTransactions } from '../utils/billingMetrics.js';
 
 export const billingRouter = Router();
 
-const createInvoiceSchema = z.object({
-  patientId: z.string().min(10),
-  departmentName: z.string().min(2).default('General'),
-  items: z
-    .array(
-      z.object({
-        category: z.enum(['CONSULTATION', 'BED', 'LAB', 'PHARMACY', 'PROCEDURE']),
-        description: z.string().min(2),
-        qty: z.number().int().min(1),
-        unitPriceMinor: z.number().int().min(0),
-      })
-    )
-    .min(1),
-  discountMinor: z.number().int().min(0).default(0),
-  taxPct: z.number().min(0).max(30).default(5),
+const invoiceItemSchema = z.object({
+  category: z.enum(['CONSULTATION', 'BED', 'LAB', 'PHARMACY', 'PROCEDURE', 'EMERGENCY']),
+  description: z.string().trim().min(2),
+  qty: z.number().int().min(1),
+  unitPriceMinor: z.number().int().min(0),
 });
 
-const paySchema = z.object({
-  method: z.enum(['CASH', 'CARD', 'UPI', 'INSURANCE', 'ONLINE_GATEWAY']),
-  amountMinor: z.number().int().min(1),
-  referenceId: z.string().min(2).optional(),
+const createInvoiceSchema = z.object({
+  patientId: z.string().min(10),
+  departmentName: z.string().trim().min(2).default('General'),
+  items: z.array(invoiceItemSchema).min(1),
+  discountType: z.enum(['FIXED', 'PERCENT']).default('FIXED'),
+  discountValue: z.number().min(0).default(0),
+  discountMinor: z.number().int().min(0).optional(),
+  taxPct: z.number().min(0).max(30).default(5),
+  dueDate: z.string().optional(),
+  notes: z.string().trim().max(500).optional(),
+});
+
+const editInvoiceSchema = z.object({
+  departmentName: z.string().trim().min(2).optional(),
+  items: z.array(invoiceItemSchema).min(1).optional(),
+  discountType: z.enum(['FIXED', 'PERCENT']).default('FIXED'),
+  discountValue: z.number().min(0).default(0),
+  taxPct: z.number().min(0).max(30).default(5),
+  dueDate: z.string().optional(),
+  notes: z.string().trim().max(500).optional(),
 });
 
 const createProviderSchema = z.object({
@@ -61,7 +68,15 @@ const createClaimSchema = z.object({
 });
 
 const claimStatusSchema = z.object({
-  status: z.enum(['DRAFT', 'SUBMITTED', 'UNDER_REVIEW', 'APPROVED', 'PARTIALLY_APPROVED', 'REJECTED', 'SETTLED']),
+  status: z.enum([
+    'DRAFT',
+    'SUBMITTED',
+    'UNDER_REVIEW',
+    'APPROVED',
+    'PARTIALLY_APPROVED',
+    'REJECTED',
+    'SETTLED',
+  ]),
   approvedMinor: z.number().int().min(0).optional(),
   rejectionReason: z.string().trim().max(500).optional(),
   remarks: z.string().trim().max(500).optional(),
@@ -80,6 +95,26 @@ const uploadDocSchema = z.object({
   sizeBytes: z.number().int().min(1),
 });
 
+const overviewQuerySchema = z.object({
+  txSearch: z.string().max(100).optional(),
+  txMethod: z.enum(['ALL', 'CASH', 'CARD', 'UPI', 'INSURANCE', 'ONLINE_GATEWAY']).optional(),
+  txStatus: z.enum(['ALL', 'COMPLETED', 'REFUNDED']).optional(),
+  txPage: z.coerce.number().int().min(1).default(1),
+  txLimit: z.coerce.number().int().min(1).max(50).default(8),
+});
+
+const paySchema = z.object({
+  method: z.enum(['CASH', 'CARD', 'DEBIT_CARD', 'CREDIT_CARD', 'UPI', 'INSURANCE', 'ONLINE_GATEWAY']),
+  amountMinor: z.number().int().min(1),
+  referenceId: z.string().trim().min(2).optional(),
+  notes: z.string().trim().max(300).optional(),
+});
+
+const refundSchema = z.object({
+  amountMinor: z.number().int().min(1),
+  reason: z.string().trim().min(3, 'Refund reason is required').max(300),
+});
+
 billingRouter.get(
   '/providers',
   authenticate,
@@ -96,6 +131,7 @@ billingRouter.post(
   validateBody(createProviderSchema),
   asyncHandler(async (req, res) => {
     const provider = await InsuranceProvider.create(req.body);
+
     await recordAudit({
       actorId: req.user?.userId,
       actorName: req.user?.fullName ?? 'Billing',
@@ -105,6 +141,7 @@ billingRouter.post(
       entityId: String(provider._id),
       summary: `Added insurance provider ${provider.name} (${provider.code})`,
     });
+
     res.status(201).json({ data: provider });
   })
 );
@@ -114,19 +151,17 @@ billingRouter.patch(
   authenticate,
   requireRoles('ADMIN', 'BILLING'),
   asyncHandler(async (req, res) => {
-    const provider = await InsuranceProvider.findByIdAndUpdate(req.params.id, req.body, { new: true });
-    if (!provider) throw new ApiError(404, 'PROVIDER_NOT_FOUND', 'Insurance provider not found');
+    const provider = await InsuranceProvider.findByIdAndUpdate(req.params.id, req.body, {
+      new: true,
+    });
+
+    if (!provider) {
+      throw new ApiError(404, 'PROVIDER_NOT_FOUND', 'Insurance provider not found');
+    }
+
     res.json({ data: provider });
   })
 );
-
-const overviewQuerySchema = z.object({
-  txSearch: z.string().max(100).optional(),
-  txMethod: z.enum(['ALL', 'CASH', 'CARD', 'UPI', 'INSURANCE', 'ONLINE_GATEWAY']).optional(),
-  txStatus: z.enum(['ALL', 'COMPLETED', 'REFUNDED']).optional(),
-  txPage: z.coerce.number().int().min(1).default(1),
-  txLimit: z.coerce.number().int().min(1).max(50).default(8),
-});
 
 billingRouter.get(
   '/overview',
@@ -137,6 +172,7 @@ billingRouter.get(
     if (!parsed.success) {
       throw new ApiError(400, 'INVALID_QUERY', 'Invalid billing overview query parameters');
     }
+
     const q = parsed.data;
 
     const [invoices, claims] = await Promise.all([
@@ -148,7 +184,11 @@ billingRouter.get(
     ]);
 
     const normalizedInvoices = invoices.map((inv) => {
-      const patient = inv.patientId as unknown as { fullName?: string; mrn?: string } | null;
+      const patient = inv.patientId as unknown as {
+        fullName?: string;
+        mrn?: string;
+      } | null;
+
       return {
         _id: String(inv._id),
         invoiceNumber: inv.invoiceNumber,
@@ -174,7 +214,11 @@ billingRouter.get(
 
     const recentInvoices = normalizedInvoices.slice(0, 10).map((inv) => {
       const balanceMinor = Math.max(0, inv.totalMinor - inv.paidMinor);
-      const isOverdue = inv.status !== 'PAID' && inv.status !== 'REFUNDED' && new Date(inv.dueDate) < new Date();
+      const isOverdue =
+        inv.status !== 'PAID' &&
+        inv.status !== 'REFUNDED' &&
+        new Date(inv.dueDate) < new Date();
+
       return {
         _id: inv._id,
         invoiceNumber: inv.invoiceNumber,
@@ -205,15 +249,20 @@ billingRouter.get(
   authenticate,
   asyncHandler(async (req, res) => {
     const filter: Record<string, unknown> = {};
+
     if (req.user?.role === 'PATIENT' && req.user.patientId) {
       filter.patientId = req.user.patientId;
     }
-    if (req.query.status) filter.status = req.query.status;
+
+    if (req.query.status) {
+      filter.status = req.query.status;
+    }
 
     const invoices = await Invoice.find(filter)
       .populate('patientId', 'mrn fullName phone insurance')
       .sort({ createdAt: -1 })
       .lean();
+
     res.json({ data: invoices });
   })
 );
@@ -225,18 +274,29 @@ billingRouter.post(
   validateBody(createInvoiceSchema),
   asyncHandler(async (req, res) => {
     const items = req.body.items.map(
-      (i: { category: string; description: string; qty: number; unitPriceMinor: number }) => ({
-        ...i,
-        totalMinor: i.qty * i.unitPriceMinor,
+      (item: {
+        category: string;
+        description: string;
+        qty: number;
+        unitPriceMinor: number;
+      }) => ({
+        ...item,
+        totalMinor: item.qty * item.unitPriceMinor,
       })
     );
-    const subtotalMinor = items.reduce((sum: number, i: { totalMinor: number }) => sum + i.totalMinor, 0);
+
+    const subtotalMinor = items.reduce(
+      (sum: number, item: { totalMinor: number }) => sum + item.totalMinor,
+      0
+    );
     const taxMinor = Math.round((subtotalMinor * req.body.taxPct) / 100);
-    const totalMinor = Math.max(0, subtotalMinor + taxMinor - req.body.discountMinor);
+    const totalMinor = Math.max(0, subtotalMinor + taxMinor - (req.body.discountMinor ?? 0));
 
     const count = await Invoice.countDocuments();
     const invoiceNumber = `INV-${String(5001 + count).padStart(5, '0')}`;
-    const dueDate = new Date(Date.now() + 7 * 86400_000);
+    const dueDate = req.body.dueDate
+      ? new Date(req.body.dueDate)
+      : new Date(Date.now() + 7 * 86400_000);
 
     const invoice = await Invoice.create({
       invoiceNumber,
@@ -245,7 +305,7 @@ billingRouter.post(
       items,
       subtotalMinor,
       taxMinor,
-      discountMinor: req.body.discountMinor,
+      discountMinor: req.body.discountMinor ?? 0,
       totalMinor,
       paidMinor: 0,
       status: 'UNPAID',
@@ -273,7 +333,9 @@ billingRouter.post(
   validateBody(paySchema),
   asyncHandler(async (req, res) => {
     const invoice = await Invoice.findById(req.params.id);
-    if (!invoice) throw new ApiError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
+    if (!invoice) {
+      throw new ApiError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
+    }
 
     if (req.user?.role === 'PATIENT' && String(invoice.patientId) !== req.user.patientId) {
       throw new ApiError(403, 'FORBIDDEN', 'Cannot pay another patient invoice');
@@ -327,13 +389,26 @@ billingRouter.get(
     const q = String(req.query.q ?? '').trim().toLowerCase();
     const status = String(req.query.status ?? 'ALL');
 
-    const filtered = claims.filter((c) => {
-      if (status !== 'ALL' && c.status !== status) return false;
-      if (q) {
-        const patient = c.patientId as unknown as { fullName?: string; mrn?: string } | null;
-        const hay = `${c.claimNumber} ${c.providerName} ${c.policyNumber} ${patient?.fullName ?? ''} ${patient?.mrn ?? ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+    const filtered = claims.filter((claim) => {
+      if (status !== 'ALL' && claim.status !== status) {
+        return false;
       }
+
+      if (q) {
+        const patient = claim.patientId as unknown as {
+          fullName?: string;
+          mrn?: string;
+        } | null;
+
+        const haystack =
+          `${claim.claimNumber} ${claim.providerName} ${claim.policyNumber} ` +
+          `${patient?.fullName ?? ''} ${patient?.mrn ?? ''}`.toLowerCase();
+
+        if (!haystack.includes(q)) {
+          return false;
+        }
+      }
+
       return true;
     });
 
@@ -348,7 +423,9 @@ billingRouter.post(
   validateBody(createClaimSchema),
   asyncHandler(async (req, res) => {
     const invoice = await Invoice.findById(req.body.invoiceId).lean();
-    if (!invoice) throw new ApiError(404, 'INVOICE_NOT_FOUND', 'Linked invoice not found');
+    if (!invoice) {
+      throw new ApiError(404, 'INVOICE_NOT_FOUND', 'Linked invoice not found');
+    }
 
     const count = await InsuranceClaim.countDocuments();
     const claimNumber = `CLM-${String(3001 + count).padStart(5, '0')}`;
@@ -366,7 +443,14 @@ billingRouter.post(
       treatmentDetails: req.body.treatmentDetails,
       remarks: req.body.remarks,
       submittedAt: req.body.status === 'SUBMITTED' ? new Date() : undefined,
-      statusHistory: [{ status: req.body.status, changedByName: actor, changedAt: new Date(), remarks: req.body.remarks }],
+      statusHistory: [
+        {
+          status: req.body.status,
+          changedByName: actor,
+          changedAt: new Date(),
+          remarks: req.body.remarks,
+        },
+      ],
     });
 
     await recordAudit({
@@ -390,24 +474,45 @@ billingRouter.patch(
   validateBody(claimStatusSchema),
   asyncHandler(async (req, res) => {
     const claim = await InsuranceClaim.findById(req.params.id);
-    if (!claim) throw new ApiError(404, 'CLAIM_NOT_FOUND', 'Insurance claim not found');
+    if (!claim) {
+      throw new ApiError(404, 'CLAIM_NOT_FOUND', 'Insurance claim not found');
+    }
 
-    if (req.body.status !== claim.status && !canTransitionClaimStatus(claim.status, req.body.status)) {
-      throw new ApiError(409, 'INVALID_CLAIM_TRANSITION', `Cannot transition claim from ${claim.status} to ${req.body.status}`);
+    if (
+      req.body.status !== claim.status &&
+      !canTransitionClaimStatus(claim.status, req.body.status)
+    ) {
+      throw new ApiError(
+        409,
+        'INVALID_CLAIM_TRANSITION',
+        `Cannot transition claim from ${claim.status} to ${req.body.status}`
+      );
     }
 
     if (req.body.status === 'REJECTED' && !req.body.rejectionReason?.trim()) {
-      throw new ApiError(400, 'REJECTION_REASON_REQUIRED', 'Rejection reason is mandatory when rejecting a claim');
+      throw new ApiError(
+        400,
+        'REJECTION_REASON_REQUIRED',
+        'Rejection reason is mandatory when rejecting a claim'
+      );
     }
 
     const actor = req.user?.fullName ?? 'Billing';
     claim.status = req.body.status;
+
     if (req.body.approvedMinor !== undefined) {
       claim.approvedMinor = Math.min(claim.claimedMinor, req.body.approvedMinor);
       claim.rejectedMinor = Math.max(0, claim.claimedMinor - claim.approvedMinor);
     }
-    if (req.body.rejectionReason !== undefined) claim.rejectionReason = req.body.rejectionReason;
-    if (req.body.remarks !== undefined) claim.remarks = req.body.remarks;
+
+    if (req.body.rejectionReason !== undefined) {
+      claim.rejectionReason = req.body.rejectionReason;
+    }
+
+    if (req.body.remarks !== undefined) {
+      claim.remarks = req.body.remarks;
+    }
+
     claim.processedByName = actor;
     claim.processedAt = new Date();
     claim.statusHistory.push({
@@ -416,6 +521,7 @@ billingRouter.patch(
       changedAt: new Date(),
       remarks: req.body.rejectionReason || req.body.remarks,
     });
+
     await claim.save();
 
     await recordAudit({
@@ -439,18 +545,28 @@ billingRouter.post(
   validateBody(settleClaimSchema),
   asyncHandler(async (req, res) => {
     const claim = await InsuranceClaim.findById(req.params.id);
-    if (!claim) throw new ApiError(404, 'CLAIM_NOT_FOUND', 'Insurance claim not found');
+    if (!claim) {
+      throw new ApiError(404, 'CLAIM_NOT_FOUND', 'Insurance claim not found');
+    }
 
     if (claim.status === 'SETTLED') {
       throw new ApiError(409, 'ALREADY_SETTLED', 'Insurance claim is already settled');
     }
+
     if (!canTransitionClaimStatus(claim.status, 'SETTLED')) {
-      throw new ApiError(409, 'INVALID_CLAIM_TRANSITION', `Cannot settle claim in status ${claim.status}`);
+      throw new ApiError(
+        409,
+        'INVALID_CLAIM_TRANSITION',
+        `Cannot settle claim in status ${claim.status}`
+      );
     }
 
     const actor = req.user?.fullName ?? 'Billing';
     claim.status = 'SETTLED';
-    claim.settledMinor = Math.min(claim.approvedMinor || claim.claimedMinor, req.body.settledMinor);
+    claim.settledMinor = Math.min(
+      claim.approvedMinor || claim.claimedMinor,
+      req.body.settledMinor
+    );
     claim.settlementReference = req.body.settlementReference;
     claim.paymentReference = req.body.paymentReference;
     claim.settlementDate = new Date();
@@ -460,6 +576,7 @@ billingRouter.post(
       changedAt: new Date(),
       remarks: `Settled ${req.body.settlementReference}`,
     });
+
     await claim.save();
 
     await recordAudit({
@@ -483,7 +600,9 @@ billingRouter.post(
   validateBody(uploadDocSchema),
   asyncHandler(async (req, res) => {
     const claim = await InsuranceClaim.findById(req.params.id);
-    if (!claim) throw new ApiError(404, 'CLAIM_NOT_FOUND', 'Insurance claim not found');
+    if (!claim) {
+      throw new ApiError(404, 'CLAIM_NOT_FOUND', 'Insurance claim not found');
+    }
 
     const check = validateClaimDocument(req.body.mimeType, req.body.sizeBytes);
     if (!check.valid) {
@@ -499,6 +618,7 @@ billingRouter.post(
       uploadedAt: new Date(),
       uploadedByName: actor,
     });
+
     await claim.save();
 
     await recordAudit({
