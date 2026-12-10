@@ -602,8 +602,22 @@ export function NurseDashboard() {
           </span>
         </div>
 
-        <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden mb-3">
+        <div
+          role="progressbar"
+          aria-label="Overall bed occupancy"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={loading ? undefined : occupancyPct}
+          aria-valuetext={
+            loading
+              ? 'Loading bed occupancy'
+              : `${occupied} of ${totalBeds} beds occupied (${occupancyPct}%)`
+          }
+          aria-busy={loading}
+          className="w-full h-2 rounded-full bg-slate-100 overflow-hidden mb-3"
+        >
           <div
+            aria-hidden="true"
             className={`h-full transition-all duration-300 ${
               occupancyPct >= 85
                 ? 'bg-rose-500'
