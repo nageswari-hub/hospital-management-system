@@ -375,6 +375,13 @@ export function PatientDashboard({ section = 'overview' }: { section?: PatientSe
                 <button
                   key={day}
                   type="button"
+                  aria-label={`${new Date(calMonth.getFullYear(), calMonth.getMonth(), day).toLocaleDateString('en-US', {
+                    weekday: 'long',
+                    month: 'long',
+                    day: 'numeric',
+                    year: 'numeric',
+                  })}${hasAppt ? ', appointment scheduled' : ''}`}
+                  aria-pressed={isSelected}
                   onClick={() => setSelectedDay(day)}
                   className={`py-1.5 rounded-lg relative ${
                     isSelected ? 'bg-teal-600 text-white font-semibold' : 'hover:bg-slate-100 text-slate-700'
