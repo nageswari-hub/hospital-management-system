@@ -48,6 +48,11 @@ export function PharmacyDashboard() {
 
   const lowStock = medicines.filter((m) => m.stockQty <= m.reorderLevel).length;
   const pendingRx = prescriptions.filter((p) => p.status === 'PENDING').length;
+  const today = new Date().toDateString();
+  const dispensedToday = prescriptions.filter((prescription) => {
+    if (prescription.status !== 'DISPENSED' || !prescription.dispensedAt) return false;
+    return new Date(prescription.dispensedAt).toDateString() === today;
+  }).length;
 
   return (
     <AppShell
@@ -61,12 +66,7 @@ export function PharmacyDashboard() {
         <KpiCard title="Pending E-Prescriptions" value={pendingRx} icon={Pill} tone="teal" />
         <KpiCard title="Total Stock SKUs" value={medicines.length} icon={PackagePlus} tone="navy" />
         <KpiCard title="Low Stock Alerts" value={lowStock} icon={ShieldAlert} tone="rose" />
-        <KpiCard
-          title="Dispensed Today"
-          value={prescriptions.filter((p) => p.status === 'DISPENSED').length}
-          icon={CheckCircle2}
-          tone="indigo"
-        />
+        <KpiCard title="Dispensed Today" value={dispensedToday} icon={CheckCircle2} tone="indigo" />
       </div>
 
       {/* E-Prescription Queue */}
