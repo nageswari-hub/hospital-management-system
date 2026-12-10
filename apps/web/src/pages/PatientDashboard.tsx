@@ -135,7 +135,7 @@ export function PatientDashboard({ section = 'overview' }: { section?: PatientSe
     () =>
       (portal?.appointments ?? []).filter(
         (a) => a.status === 'SCHEDULED' || a.status === 'CHECKED_IN' || a.status === 'IN_CONSULTATION'
-      ),
+      ).sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime()),
     [portal?.appointments]
   );
 
