@@ -57,8 +57,8 @@ function PriorityBadge({ priority }: { priority?: string }) {
 const INITIAL_PATIENT_FORM = {
   fullName: '',
   dateOfBirth: '',
-  gender: 'MALE',
-  bloodGroup: 'O+',
+  gender: '',
+  bloodGroup: '',
   phone: '',
   allergies: '',
   address: '',
@@ -927,6 +927,7 @@ export function ReceptionDashboard() {
               </label>
 
               <select
+                required
                 value={patientForm.gender}
                 onChange={(event) =>
                   setPatientForm({
@@ -936,6 +937,7 @@ export function ReceptionDashboard() {
                 }
                 className="w-full px-2.5 py-2 rounded-lg border border-slate-300 text-xs"
               >
+                <option value="" disabled>Select gender</option>
                 <option value="MALE">MALE</option>
                 <option value="FEMALE">FEMALE</option>
                 <option value="OTHER">OTHER</option>
@@ -948,6 +950,7 @@ export function ReceptionDashboard() {
               </label>
 
               <select
+                required
                 value={patientForm.bloodGroup}
                 onChange={(event) =>
                   setPatientForm({
@@ -957,6 +960,7 @@ export function ReceptionDashboard() {
                 }
                 className="w-full px-2.5 py-2 rounded-lg border border-slate-300 text-xs"
               >
+                <option value="" disabled>Select blood group</option>
                 {['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'].map(
                   (bloodGroup) => (
                     <option key={bloodGroup} value={bloodGroup}>
