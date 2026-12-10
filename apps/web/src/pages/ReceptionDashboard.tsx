@@ -63,7 +63,7 @@ const INITIAL_PATIENT_FORM = {
   allergies: '',
   address: '',
   emergencyName: '',
-  emergencyRelation: 'Spouse',
+  emergencyRelation: '',
   emergencyPhone: '',
 };
 
