@@ -329,6 +329,17 @@ export function PatientDashboard({ section = 'overview' }: { section?: PatientSe
             <div className="flex items-center gap-1">
               <button
                 type="button"
+                onClick={() => {
+                  const today = new Date();
+                  setCalMonth(new Date(today.getFullYear(), today.getMonth(), 1));
+                  setSelectedDay(today.getDate());
+                }}
+                className="px-2 py-1 rounded border border-slate-200 text-[11px] text-slate-600 hover:bg-slate-50"
+              >
+                Today
+              </button>
+              <button
+                type="button"
                 aria-label="Previous month"
                 onClick={() => setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1))}
                 className="p-1 rounded border border-slate-200 hover:bg-slate-50"
