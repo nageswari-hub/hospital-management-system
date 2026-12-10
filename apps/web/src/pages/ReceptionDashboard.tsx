@@ -580,7 +580,11 @@ export function ReceptionDashboard() {
           </div>
 
           {queueNotice && (
-            <div className="mb-3 p-2.5 rounded-xl bg-teal-50 border border-teal-200 text-teal-800 text-xs flex items-center justify-between gap-2">
+            <div
+              role="status"
+              aria-live="polite"
+              className="mb-3 p-2.5 rounded-xl bg-teal-50 border border-teal-200 text-teal-800 text-xs flex items-center justify-between gap-2"
+            >
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0" />
                 <span>
