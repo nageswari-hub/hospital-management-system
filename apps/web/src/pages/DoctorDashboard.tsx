@@ -102,6 +102,9 @@ export function DoctorDashboard() {
 
   const waiting = appointments.filter((a) => a.status === 'CHECKED_IN' || a.status === 'IN_CONSULTATION');
   const completed = appointments.filter((a) => a.status === 'COMPLETED');
+  const activeAppointments = appointments.filter(
+    (a) => a.status === 'SCHEDULED' || a.status === 'CHECKED_IN' || a.status === 'IN_CONSULTATION'
+  );
 
   return (
     <AppShell
@@ -140,7 +143,13 @@ export function DoctorDashboard() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {appointments.map((a) => (
+              {activeAppointments.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-8 text-center text-slate-400">
+                    No active appointments in the consultation queue
+                  </td>
+                </tr>
+              ) : activeAppointments.map((a) => (
                 <tr key={a._id}>
                   <td className="py-3 pr-3 font-mono font-semibold text-slate-900">{a.tokenNumber}</td>
                   <td className="py-3 pr-3">
