@@ -308,7 +308,15 @@ export function AdminDashboard() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredUsers.map((u) => (
+                {filteredUsers.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="py-8 text-center text-slate-400">
+                      {roleFilter === 'ALL'
+                        ? 'No accounts found.'
+                        : `No ${roleFilter.toLowerCase()} accounts found.`}
+                    </td>
+                  </tr>
+                ) : filteredUsers.map((u) => (
                   <tr key={u._id}>
                     <td className="py-2.5 pr-3">
                       <div className="font-semibold text-slate-900">{u.fullName}</div>
