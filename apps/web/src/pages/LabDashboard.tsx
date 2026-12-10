@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertTriangle, CheckCircle2, Clock, FlaskConical } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock, FlaskConical, Search } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { KpiCard } from '../components/KpiCard';
 import { DonutChartCard } from '../components/Charts';
@@ -11,6 +11,7 @@ import type { DashboardOverview, LabOrderRecord } from '../lib/types';
 export function LabDashboard() {
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
   const [orders, setOrders] = useState<LabOrderRecord[]>([]);
+  const [orderSearch, setOrderSearch] = useState('');
   const [editingOrder, setEditingOrder] = useState<LabOrderRecord | null>(null);
   const [form, setForm] = useState({
     sampleStatus: 'COMPLETED',
@@ -55,6 +56,15 @@ export function LabDashboard() {
   const pending = orders.filter((o) => o.sampleStatus !== 'COMPLETED').length;
   const critical = orders.filter((o) => o.flag === 'CRITICAL').length;
   const completed = orders.filter((o) => o.sampleStatus === 'COMPLETED').length;
+  const normalizedOrderSearch = orderSearch.trim().toLowerCase();
+  const filteredOrders = orders.filter((order) =>
+    [
+      order.orderCode,
+      order.testName,
+      order.patientId?.fullName ?? '',
+      order.patientId?.mrn ?? '',
+    ].some((value) => value.toLowerCase().includes(normalizedOrderSearch))
+  );
 
   return (
     <AppShell
@@ -71,7 +81,20 @@ export function LabDashboard() {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-8 bg-white rounded-xl border border-slate-200 p-5">
-          <h3 className="text-sm font-semibold text-slate-900 mb-3">Diagnostics Worklist</h3>
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
+            <h3 className="text-sm font-semibold text-slate-900">Diagnostics Worklist</h3>
+            <div className="relative">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+              <input
+                type="search"
+                aria-label="Search lab orders by order code, test, or patient"
+                placeholder="Search worklist..."
+                value={orderSearch}
+                onChange={(e) => setOrderSearch(e.target.value)}
+                className="w-full sm:w-64 pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs"
+              />
+            </div>
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
@@ -85,7 +108,15 @@ export function LabDashboard() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {orders.map((o) => (
+                {filteredOrders.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-8 text-center text-slate-400">
+                      {normalizedOrderSearch
+                        ? 'No matching lab orders found.'
+                        : 'No lab orders available.'}
+                    </td>
+                  </tr>
+                ) : filteredOrders.map((o) => (
                   <tr key={o._id}>
                     <td className="py-3 pr-3 font-mono font-semibold text-slate-900">
                       {o.orderCode}
