@@ -245,7 +245,11 @@ export function BillingDashboard({
 
   // Route-selected sections take precedence; the overview route keeps its tabs.
   const displayedTab: BillingTab =
-    section === 'overview' ? activeTab : section;
+    section === 'overview'
+      ? activeTab
+      : section === 'patient-billing' || section === 'invoices'
+        ? section
+        : 'overview';
 
   return (
     <AppShell
