@@ -70,8 +70,16 @@ const INITIAL_PATIENT_FORM = {
 function computeAgeLabel(dateOfBirth: string): string {
   if (!dateOfBirth) return '';
 
-  const dob = new Date(dateOfBirth);
-  if (Number.isNaN(dob.getTime())) return '';
+  const [year, month, day] = dateOfBirth.split('-').map(Number);
+  const dob = new Date(year, month - 1, day);
+  if (
+    Number.isNaN(dob.getTime()) ||
+    dob.getFullYear() !== year ||
+    dob.getMonth() !== month - 1 ||
+    dob.getDate() !== day
+  ) {
+    return '';
+  }
 
   const today = new Date();
 
