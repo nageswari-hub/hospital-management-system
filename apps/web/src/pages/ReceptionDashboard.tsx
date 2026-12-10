@@ -56,7 +56,7 @@ function PriorityBadge({ priority }: { priority?: string }) {
 
 const INITIAL_PATIENT_FORM = {
   fullName: '',
-  dateOfBirth: '1992-05-15',
+  dateOfBirth: '',
   gender: 'MALE',
   bloodGroup: 'O+',
   phone: '',
