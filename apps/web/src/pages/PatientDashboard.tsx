@@ -341,7 +341,10 @@ export function PatientDashboard({ section = 'overview' }: { section?: PatientSe
               <button
                 type="button"
                 aria-label="Previous month"
-                onClick={() => setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1))}
+                onClick={() => {
+                  setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1));
+                  setSelectedDay(null);
+                }}
                 className="p-1 rounded border border-slate-200 hover:bg-slate-50"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
@@ -349,7 +352,10 @@ export function PatientDashboard({ section = 'overview' }: { section?: PatientSe
               <button
                 type="button"
                 aria-label="Next month"
-                onClick={() => setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1))}
+                onClick={() => {
+                  setCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1));
+                  setSelectedDay(null);
+                }}
                 className="p-1 rounded border border-slate-200 hover:bg-slate-50"
               >
                 <ChevronRight className="w-3.5 h-3.5" />
