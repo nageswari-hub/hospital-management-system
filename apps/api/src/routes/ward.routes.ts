@@ -8,6 +8,7 @@ import { WardBed } from '../models/WardBed.js';
 import { Patient } from '../models/Patient.js';
 import { VitalRecord } from '../models/VitalRecord.js';
 import { recordAudit } from '../utils/audit.js';
+import { createServiceInvoice } from '../utils/serviceInvoice.js';
 
 export const wardRouter = Router();
 
@@ -120,6 +121,9 @@ wardRouter.post(
       if (txnSession) patientQuery.session(txnSession);
       const patient = await patientQuery;
       if (!patient) throw new ApiError(404, 'PATIENT_NOT_FOUND', 'Patient not found');
+      if (patient.careStatus === 'IPD') {
+        throw new ApiError(409, 'PATIENT_ALREADY_ADMITTED', 'Patient already has an inpatient admission');
+      }
 
       bed.status = 'OCCUPIED';
       bed.currentPatientId = patient._id as mongoose.Types.ObjectId;
@@ -165,6 +169,20 @@ wardRouter.post(
         if (txnSession) patientQuery.session(txnSession);
         const patient = await patientQuery;
         if (patient) {
+          if (bed.dailyRateMinor && bed.dailyRateMinor > 0 && bed.admittedAt) {
+            const stayDays = Math.max(1, Math.ceil((Date.now() - bed.admittedAt.getTime()) / 86400_000));
+            await createServiceInvoice({
+              sourceKey: `bedstay:${bed._id}:${bed.admittedAt.getTime()}`,
+              patientId: patient._id,
+              departmentName: bed.wardName ?? bed.wardType,
+              category: 'BED',
+              description: `Bed stay ${bed.bedCode} (${stayDays} day${stayDays === 1 ? '' : 's'})`,
+              quantity: stayDays,
+              unitPriceMinor: bed.dailyRateMinor,
+              recordedByName: req.user?.fullName ?? 'Nurse',
+              session: txnSession,
+            });
+          }
           patient.careStatus = 'DISCHARGED';
           await patient.save(txnSession ? { session: txnSession } : undefined);
         }

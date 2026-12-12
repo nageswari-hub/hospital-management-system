@@ -17,9 +17,9 @@ export const appointmentRouter = Router();
 const createAppointmentSchema = z.object({
   patientId: z.string().min(10).optional(),
   doctorId: z.string().min(10),
-  scheduledAt: z.string(),
-  slotLabel: z.string().min(3),
-  visitType: z.enum(['OPD', 'FOLLOW_UP', 'EMERGENCY']).default('OPD'),
+  scheduledAt: z.string().datetime(),
+  slotLabel: z.string().trim().min(3).max(30),
+  visitType: z.enum(['OPD', 'FOLLOW_UP', 'EMERGENCY', 'TELEMEDICINE']).default('OPD'),
   priority: z.enum(['NORMAL', 'URGENT', 'EMERGENCY']).default('NORMAL'),
   reason: z.string().min(3),
 });
@@ -35,8 +35,8 @@ const statusSchema = z.object({
 });
 
 const rescheduleSchema = z.object({
-  scheduledAt: z.string(),
-  slotLabel: z.string().trim().min(2),
+  scheduledAt: z.string().datetime(),
+  slotLabel: z.string().trim().min(2).max(30),
 });
 
 const cancelApptSchema = z.object({
@@ -46,16 +46,19 @@ const cancelApptSchema = z.object({
 appointmentRouter.get(
   '/',
   authenticate,
+  requireRoles('ADMIN', 'DOCTOR', 'NURSE', 'RECEPTIONIST', 'PATIENT'),
   asyncHandler(async (req, res) => {
     const filter: Record<string, unknown> = {};
 
+    if (req.user?.role === 'PATIENT' && !req.user.patientId) {
+      throw new ApiError(403, 'FORBIDDEN', 'Patient identity is not linked');
+    }
     if (req.user?.role === 'PATIENT' && req.user.patientId) {
       filter.patientId = req.user.patientId;
-    } else if (
-      req.user?.role === 'DOCTOR' &&
-      req.query.mine === 'true' &&
-      req.user.doctorId
-    ) {
+    } else if (req.user?.role === 'DOCTOR') {
+      if (!req.user.doctorId) {
+        throw new ApiError(403, 'FORBIDDEN', 'Doctor identity is not linked');
+      }
       filter.doctorId = req.user.doctorId;
     }
 
@@ -114,6 +117,29 @@ appointmentRouter.post(
         `${doctor.fullName} is currently on leave`
       );
     }
+    if (req.body.scheduledAt && new Date(req.body.scheduledAt).getTime() <= Date.now() && req.body.visitType !== 'EMERGENCY') {
+      throw new ApiError(400, 'INVALID_APPOINTMENT_TIME', 'Appointment time must be in the future');
+    }
+
+    const conflictingAppointments = await Appointment.find({
+      doctorId: doctor._id,
+      status: { $nin: ['CANCELLED'] },
+    })
+      .select('doctorId scheduledAt slotLabel status')
+      .lean();
+    if (
+      !isSlotAvailable(
+        conflictingAppointments.map((item) => ({
+          ...item,
+          doctorId: String(item.doctorId),
+        })),
+        String(doctor._id),
+        req.body.scheduledAt,
+        req.body.slotLabel
+      )
+    ) {
+      throw new ApiError(409, 'SLOT_UNAVAILABLE', 'Selected time slot is already booked');
+    }
 
     const count = await Appointment.countDocuments();
     const tokenNumber = `TKN-${String(101 + count).padStart(4, '0')}`;
@@ -154,7 +180,7 @@ appointmentRouter.post(
 appointmentRouter.patch(
   '/:id/status',
   authenticate,
-  requireRoles('ADMIN', 'RECEPTIONIST', 'DOCTOR', 'NURSE', 'PATIENT'),
+  requireRoles('ADMIN', 'RECEPTIONIST', 'DOCTOR', 'NURSE'),
   validateBody(statusSchema),
   asyncHandler(async (req, res) => {
     const appt = await Appointment.findById(req.params.id);
@@ -163,17 +189,20 @@ appointmentRouter.patch(
       throw new ApiError(404, 'APPOINTMENT_NOT_FOUND', 'Appointment not found');
     }
 
-    if (req.user?.role === 'PATIENT') {
-      if (
-        String(appt.patientId) !== req.user.patientId ||
-        req.body.status !== 'CANCELLED'
-      ) {
-        throw new ApiError(
-          403,
-          'FORBIDDEN',
-          'Patients can only cancel their own appointments'
-        );
-      }
+    if (req.user?.role === 'DOCTOR' && String(appt.doctorId) !== req.user.doctorId) {
+      throw new ApiError(403, 'FORBIDDEN', 'Doctors can only update their own appointments');
+    }
+    if (req.body.status === 'CHECKED_IN' && appt.status !== 'SCHEDULED') {
+      throw new ApiError(409, 'INVALID_APPOINTMENT_TRANSITION', `Cannot check in an appointment with status ${appt.status}`);
+    }
+    if (req.body.status === 'IN_CONSULTATION' && appt.status !== 'CHECKED_IN') {
+      throw new ApiError(409, 'INVALID_APPOINTMENT_TRANSITION', `Cannot start a consultation with status ${appt.status}`);
+    }
+    if (req.body.status === 'COMPLETED') {
+      throw new ApiError(409, 'CONSULTATION_REQUIRED', 'Complete the appointment through the consultation workflow');
+    }
+    if (appt.status === 'COMPLETED' || appt.status === 'CANCELLED') {
+      throw new ApiError(409, 'INVALID_APPOINTMENT_TRANSITION', `Cannot update an appointment with status ${appt.status}`);
     }
 
     appt.status = req.body.status;
@@ -285,6 +314,13 @@ appointmentRouter.patch(
         'NOT_RESCHEDULABLE',
         `Cannot reschedule appointment with status ${appt.status}`
       );
+    }
+
+    if (
+      req.user?.role === 'DOCTOR' &&
+      String(appt.doctorId) !== req.user.doctorId
+    ) {
+      throw new ApiError(403, 'FORBIDDEN', 'Doctors can only reschedule their own appointments');
     }
 
     const existing = await Appointment.find({

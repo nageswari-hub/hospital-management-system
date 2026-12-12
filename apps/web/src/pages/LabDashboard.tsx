@@ -12,6 +12,10 @@ export function LabDashboard() {
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
   const [orders, setOrders] = useState<LabOrderRecord[]>([]);
   const [orderSearch, setOrderSearch] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [savingOrderId, setSavingOrderId] = useState<string | null>(null);
   const [editingOrder, setEditingOrder] = useState<LabOrderRecord | null>(null);
   const [form, setForm] = useState({
     sampleStatus: 'COMPLETED',
@@ -22,35 +26,60 @@ export function LabDashboard() {
   });
 
   async function load() {
-    const [ov, labOrders] = await Promise.all([
-      apiRequest<DashboardOverview>('/dashboard/overview'),
-      apiRequest<LabOrderRecord[]>('/lab/orders'),
-    ]);
-    setOverview(ov);
-    setOrders(labOrders);
+    setError('');
+    try {
+      const [ov, labOrders] = await Promise.all([
+        apiRequest<DashboardOverview>('/dashboard/overview'),
+        apiRequest<LabOrderRecord[]>('/lab/orders'),
+      ]);
+      setOverview(ov);
+      setOrders(labOrders);
+    } finally {
+      setLoading(false);
+    }
   }
 
   useEffect(() => {
-    load().catch(console.error);
+    load().catch((e) => setError((e as Error).message));
   }, []);
 
   async function advanceStage(order: LabOrderRecord, nextStage: 'COLLECTED' | 'PROCESSING') {
-    await apiRequest(`/lab/orders/${order._id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ sampleStatus: nextStage }),
-    });
-    await load();
+    setError('');
+    setSuccess('');
+    setSavingOrderId(order._id);
+    try {
+      await apiRequest(`/lab/orders/${order._id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ sampleStatus: nextStage }),
+      });
+      setSuccess(`${order.orderCode} moved to ${nextStage.toLowerCase()}.`);
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSavingOrderId(null);
+    }
   }
 
   async function submitResult(e: FormEvent) {
     e.preventDefault();
     if (!editingOrder) return;
-    await apiRequest(`/lab/orders/${editingOrder._id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(form),
-    });
-    setEditingOrder(null);
-    await load();
+    setError('');
+    setSuccess('');
+    setSavingOrderId(editingOrder._id);
+    try {
+      await apiRequest(`/lab/orders/${editingOrder._id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(form),
+      });
+      setSuccess(`${editingOrder.orderCode} result published.`);
+      setEditingOrder(null);
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSavingOrderId(null);
+    }
   }
 
   const pending = orders.filter((o) => o.sampleStatus !== 'COMPLETED').length;
@@ -72,6 +101,8 @@ export function LabDashboard() {
       subtitle="Sample collection tracking, analyzer workflow, reference-range validation & critical result alerts"
       dbStatus={overview?.dbStatus}
     >
+      {error && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">{error}</div>}
+      {success && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-700">{success}</div>}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard title="Total Lab Orders" value={orders.length} icon={FlaskConical} tone="navy" />
         <KpiCard title="Pending Processing" value={pending} icon={Clock} tone="amber" />
@@ -108,7 +139,9 @@ export function LabDashboard() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredOrders.length === 0 ? (
+                {loading ? (
+                  <tr><td colSpan={6} className="py-8 text-center text-slate-400">Loading lab worklist...</td></tr>
+                ) : filteredOrders.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-8 text-center text-slate-400">
                       {normalizedOrderSearch
@@ -144,6 +177,7 @@ export function LabDashboard() {
                       {o.sampleStatus === 'ORDERED' && (
                         <button
                           type="button"
+                          disabled={savingOrderId === o._id}
                           onClick={() => advanceStage(o, 'COLLECTED')}
                           className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-medium"
                         >
@@ -153,15 +187,17 @@ export function LabDashboard() {
                       {o.sampleStatus === 'COLLECTED' && (
                         <button
                           type="button"
+                          disabled={savingOrderId === o._id}
                           onClick={() => advanceStage(o, 'PROCESSING')}
                           className="px-2.5 py-1 rounded-lg border border-amber-200 bg-amber-50 text-amber-700 text-[11px] font-medium"
                         >
                           Process
                         </button>
                       )}
-                      {o.sampleStatus !== 'COMPLETED' && (
+                      {o.sampleStatus === 'PROCESSING' && (
                         <button
                           type="button"
+                          disabled={savingOrderId === o._id}
                           onClick={() => {
                             setEditingOrder(o);
                             setForm({
@@ -241,8 +277,8 @@ export function LabDashboard() {
               <option value="CRITICAL">CRITICAL</option>
             </select>
           </div>
-          <button type="submit" className="w-full py-2.5 rounded-xl bg-teal-600 text-white text-sm font-semibold">
-            Verify & Publish Report
+          <button type="submit" disabled={savingOrderId === editingOrder?._id} className="w-full py-2.5 rounded-xl bg-teal-600 text-white text-sm font-semibold disabled:opacity-60">
+            {savingOrderId === editingOrder?._id ? 'Publishing...' : 'Verify & Publish Report'}
           </button>
         </form>
       </Modal>

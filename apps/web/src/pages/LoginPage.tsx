@@ -138,6 +138,16 @@ export function LoginPage() {
                 {busy ? 'Signing in...' : 'Sign In'}
               </button>
             </form>
+            <p className="text-center text-xs text-slate-500 mt-4">
+              New patient?{' '}
+              <button
+                type="button"
+                onClick={() => navigate('/register')}
+                className="font-semibold text-teal-700 hover:underline"
+              >
+                Create a patient account
+              </button>
+            </p>
           </div>
 
           <div className="mt-6 pt-4 border-t border-slate-100 text-xs text-slate-500">

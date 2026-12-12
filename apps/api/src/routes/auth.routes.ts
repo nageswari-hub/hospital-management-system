@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { User, type UserRole } from '../models/User.js';
@@ -17,6 +18,17 @@ const loginSchema = z.object({
   password: z.string().min(4),
 });
 
+const passwordSchema = z.object({
+  currentPassword: z.string().min(1),
+  newPassword: z
+    .string()
+    .min(8)
+    .max(128)
+    .regex(/[a-z]/, 'New password must include a lowercase letter')
+    .regex(/[A-Z]/, 'New password must include an uppercase letter')
+    .regex(/\d/, 'New password must include a number'),
+});
+
 const demoLoginSchema = z.object({
   role: z.enum([
     'ADMIN',
@@ -31,17 +43,23 @@ const demoLoginSchema = z.object({
 });
 
 const registerPatientSchema = z.object({
-  fullName: z.string().min(2),
+  fullName: z.string().trim().min(2).max(120),
   email: z.string().email(),
-  password: z.string().min(6),
-  phone: z.string().min(7),
-  dateOfBirth: z.string(),
+  password: z
+    .string()
+    .min(8)
+    .max(128)
+    .regex(/[a-z]/, 'Password must include a lowercase letter')
+    .regex(/[A-Z]/, 'Password must include an uppercase letter')
+    .regex(/\d/, 'Password must include a number'),
+  phone: z.string().trim().regex(/^[+\d\s()-]{7,20}$/),
+  dateOfBirth: z.string().date(),
   gender: z.enum(['MALE', 'FEMALE', 'OTHER']),
   bloodGroup: z.enum(['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']),
-  address: z.string().min(3),
-  emergencyName: z.string().min(2),
-  emergencyRelation: z.string().min(2),
-  emergencyPhone: z.string().min(7),
+  address: z.string().trim().min(3).max(300),
+  emergencyName: z.string().trim().min(2).max(120),
+  emergencyRelation: z.string().trim().min(2).max(80),
+  emergencyPhone: z.string().trim().regex(/^[+\d\s()-]{7,20}$/),
 });
 
 async function buildAuthResponse(user: {
@@ -143,33 +161,52 @@ authRouter.post(
     }
 
     const passwordHash = await bcrypt.hash(data.password, env.bcryptRounds);
-    const user = await User.create({
-      email: data.email.toLowerCase(),
-      passwordHash,
-      fullName: data.fullName,
-      role: 'PATIENT',
-      phone: data.phone,
-    });
+    const session = await mongoose.startSession();
+    let user: Awaited<ReturnType<typeof User.create>>[number] | undefined;
+    let patient: Awaited<ReturnType<typeof Patient.create>>[number] | undefined;
+    let mrn = '';
+    try {
+      await session.withTransaction(async () => {
+        const [createdUser] = await User.create(
+          [{
+            email: data.email.toLowerCase(),
+            passwordHash,
+            fullName: data.fullName,
+            role: 'PATIENT',
+            phone: data.phone,
+          }],
+          { session }
+        );
+        user = createdUser;
+        const count = await Patient.countDocuments().session(session);
+        mrn = `MRN-${String(1001 + count).padStart(5, '0')}`;
+        const [createdPatient] = await Patient.create(
+          [{
+            userId: createdUser._id,
+            mrn,
+            fullName: data.fullName,
+            dateOfBirth: new Date(data.dateOfBirth),
+            gender: data.gender,
+            bloodGroup: data.bloodGroup,
+            phone: data.phone,
+            email: data.email.toLowerCase(),
+            address: data.address,
+            emergencyContact: {
+              name: data.emergencyName,
+              relation: data.emergencyRelation,
+              phone: data.emergencyPhone,
+            },
+            careStatus: 'OPD',
+          }],
+          { session }
+        );
+        patient = createdPatient;
+      });
+    } finally {
+      await session.endSession();
+    }
 
-    const count = await Patient.countDocuments();
-    const mrn = `MRN-${String(1001 + count).padStart(5, '0')}`;
-    const patient = await Patient.create({
-      userId: user._id,
-      mrn,
-      fullName: data.fullName,
-      dateOfBirth: new Date(data.dateOfBirth),
-      gender: data.gender,
-      bloodGroup: data.bloodGroup,
-      phone: data.phone,
-      email: data.email.toLowerCase(),
-      address: data.address,
-      emergencyContact: {
-        name: data.emergencyName,
-        relation: data.emergencyRelation,
-        phone: data.emergencyPhone,
-      },
-      careStatus: 'OPD',
-    });
+    if (!user || !patient) throw new ApiError(500, 'REGISTRATION_FAILED', 'Unable to create the patient account');
 
     const authData = await buildAuthResponse(user);
     await recordAudit({
@@ -191,6 +228,37 @@ authRouter.get(
   authenticate,
   asyncHandler(async (req, res) => {
     res.json({ data: req.user });
+  })
+);
+
+authRouter.put(
+  '/password',
+  authenticate,
+  validateBody(passwordSchema),
+  asyncHandler(async (req, res) => {
+    const user = await User.findById(req.user?.userId);
+    if (!user || user.status !== 'ACTIVE') {
+      throw new ApiError(401, 'SESSION_INVALID', 'Your account is no longer active');
+    }
+    if (!(await bcrypt.compare(req.body.currentPassword, user.passwordHash))) {
+      throw new ApiError(400, 'CURRENT_PASSWORD_INVALID', 'Current password is incorrect');
+    }
+    if (await bcrypt.compare(req.body.newPassword, user.passwordHash)) {
+      throw new ApiError(400, 'PASSWORD_UNCHANGED', 'Choose a password different from your current password');
+    }
+
+    user.passwordHash = await bcrypt.hash(req.body.newPassword, env.bcryptRounds);
+    await user.save();
+    await recordAudit({
+      actorId: user._id as never,
+      actorName: user.fullName,
+      actorRole: user.role,
+      action: 'CHANGE_PASSWORD',
+      entityType: 'User',
+      entityId: String(user._id),
+      summary: `${user.fullName} changed their password`,
+    });
+    res.json({ data: { updated: true } });
   })
 );
 

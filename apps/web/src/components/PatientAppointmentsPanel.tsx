@@ -18,11 +18,26 @@ interface PatientAppointmentsPanelProps {
   appointments: AppointmentRecord[];
   doctors: DoctorRecord[];
   onRefresh: () => Promise<void>;
+  defaultVisitType?: 'OPD' | 'FOLLOW_UP' | 'TELEMEDICINE';
 }
 
 const SLOTS = ['09:30 AM', '10:30 AM', '11:30 AM', '02:30 PM', '04:00 PM', '05:00 PM'];
 
-export function PatientAppointmentsPanel({ appointments, doctors, onRefresh }: PatientAppointmentsPanelProps) {
+function localDateString(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function slotDateTime(date: string, slot: string): string {
+  const [clock, period] = slot.split(' ');
+  const [rawHours, minutes] = clock.split(':').map(Number);
+  const hours = rawHours % 12 + (period === 'PM' ? 12 : 0);
+  return new Date(`${date}T${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:00`).toISOString();
+}
+
+export function PatientAppointmentsPanel({ appointments, doctors, onRefresh, defaultVisitType = 'OPD' }: PatientAppointmentsPanelProps) {
   const [docSearch, setDocSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState('ALL');
   const [historyTab, setHistoryTab] = useState<'upcoming' | 'completed' | 'cancelled'>('upcoming');
@@ -30,9 +45,9 @@ export function PatientAppointmentsPanel({ appointments, doctors, onRefresh }: P
 
   // Book Modal
   const [bookDoc, setBookDoc] = useState<DoctorRecord | null>(null);
-  const [bookDate, setBookDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [bookDate, setBookDate] = useState(() => localDateString(new Date()));
   const [bookSlot, setBookSlot] = useState(SLOTS[0]);
-  const [bookType, setBookType] = useState<'OPD' | 'FOLLOW_UP'>('OPD');
+  const [bookType, setBookType] = useState<'OPD' | 'FOLLOW_UP' | 'TELEMEDICINE'>(defaultVisitType);
   const [bookReason, setBookReason] = useState('');
 
   // Reschedule Modal
@@ -88,7 +103,7 @@ export function PatientAppointmentsPanel({ appointments, doctors, onRefresh }: P
         method: 'POST',
         body: JSON.stringify({
           doctorId: bookDoc._id,
-          scheduledAt: new Date(`${bookDate}T10:00:00.000Z`).toISOString(),
+          scheduledAt: slotDateTime(bookDate, bookSlot),
           slotLabel: bookSlot,
           visitType: bookType,
           priority: 'NORMAL',
@@ -112,7 +127,7 @@ export function PatientAppointmentsPanel({ appointments, doctors, onRefresh }: P
       await apiRequest(`/appointments/${rescheduleAppt._id}/reschedule`, {
         method: 'PATCH',
         body: JSON.stringify({
-          scheduledAt: new Date(`${rescheduleDate}T10:00:00.000Z`).toISOString(),
+          scheduledAt: slotDateTime(rescheduleDate, rescheduleSlot),
           slotLabel: rescheduleSlot,
         }),
       });
@@ -272,7 +287,7 @@ export function PatientAppointmentsPanel({ appointments, doctors, onRefresh }: P
                       type="button"
                       onClick={() => {
                         setRescheduleAppt(a);
-                        setRescheduleDate(new Date(a.scheduledAt).toISOString().slice(0, 10));
+                        setRescheduleDate(localDateString(new Date(a.scheduledAt)));
                       }}
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
@@ -299,13 +314,14 @@ export function PatientAppointmentsPanel({ appointments, doctors, onRefresh }: P
       {/* Book Modal */}
       <Modal open={!!bookDoc} title={`Book with Dr. ${bookDoc?.fullName ?? ''}`} onClose={() => setBookDoc(null)}>
         <form onSubmit={handleBook} className="space-y-3">
-          <input type="date" required value={bookDate} onChange={(e) => setBookDate(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs" />
+          <input type="date" required min={localDateString(new Date())} value={bookDate} onChange={(e) => setBookDate(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs" />
           <select value={bookSlot} onChange={(e) => setBookSlot(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white">
             {SLOTS.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
-          <select value={bookType} onChange={(e) => setBookType(e.target.value as 'OPD' | 'FOLLOW_UP')} className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white">
+          <select value={bookType} onChange={(e) => setBookType(e.target.value as typeof bookType)} className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white">
             <option value="OPD">General Consultation</option>
             <option value="FOLLOW_UP">Follow-up</option>
+            <option value="TELEMEDICINE">Telemedicine</option>
           </select>
           <textarea required rows={2} placeholder="Reason for visit..." value={bookReason} onChange={(e) => setBookReason(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs" />
           <button type="submit" className="w-full py-2.5 rounded-xl bg-teal-600 text-white text-sm font-semibold">Confirm Booking</button>
@@ -315,7 +331,7 @@ export function PatientAppointmentsPanel({ appointments, doctors, onRefresh }: P
       {/* Reschedule Modal */}
       <Modal open={!!rescheduleAppt} title={`Reschedule ${rescheduleAppt?.tokenNumber ?? ''}`} onClose={() => setRescheduleAppt(null)}>
         <form onSubmit={handleReschedule} className="space-y-3">
-          <input type="date" required value={rescheduleDate} onChange={(e) => setRescheduleDate(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs" />
+          <input type="date" required min={localDateString(new Date())} value={rescheduleDate} onChange={(e) => setRescheduleDate(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs" />
           <select value={rescheduleSlot} onChange={(e) => setRescheduleSlot(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white">
             {SLOTS.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>

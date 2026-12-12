@@ -100,7 +100,7 @@ export interface AppointmentRecord {
   departmentId: { _id: string; name: string; code?: string };
   scheduledAt: string;
   slotLabel: string;
-  visitType: 'OPD' | 'FOLLOW_UP' | 'EMERGENCY';
+  visitType: 'OPD' | 'FOLLOW_UP' | 'EMERGENCY' | 'TELEMEDICINE';
   priority: 'NORMAL' | 'URGENT' | 'EMERGENCY';
   status: 'SCHEDULED' | 'CHECKED_IN' | 'IN_CONSULTATION' | 'COMPLETED' | 'CANCELLED';
   reason: string;
@@ -188,6 +188,7 @@ export interface PrescriptionRecord {
 export interface InvoiceRecord {
   _id: string;
   invoiceNumber: string;
+  sourceKey?: string;
   patientId: { _id: string; mrn: string; fullName: string; phone?: string };
   departmentName: string;
   items: Array<{

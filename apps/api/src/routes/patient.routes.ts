@@ -1,28 +1,31 @@
 import { Router } from 'express';
+import mongoose from 'mongoose';
 import { z } from 'zod';
 import { authenticate, requireRoles } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
 import { ApiError, asyncHandler } from '../middleware/errorHandler.js';
-import { Patient } from '../models/Patient.js';
+import { Patient, type IPatient } from '../models/Patient.js';
 import { Appointment } from '../models/Appointment.js';
 import { Consultation } from '../models/Consultation.js';
 import { VitalRecord } from '../models/VitalRecord.js';
 import { LabOrder } from '../models/LabOrder.js';
 import { Prescription } from '../models/Prescription.js';
 import { Invoice } from '../models/Invoice.js';
+import { PatientSupportRequest } from '../models/PatientSupportRequest.js';
+import { User } from '../models/User.js';
 import { recordAudit } from '../utils/audit.js';
 
 export const patientRouter = Router();
 
 const createPatientSchema = z.object({
-  fullName: z.string().min(2),
-  dateOfBirth: z.string(),
+  fullName: z.string().trim().min(2).max(120),
+  dateOfBirth: z.string().date(),
   gender: z.enum(['MALE', 'FEMALE', 'OTHER']),
   bloodGroup: z.enum(['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']),
-  phone: z.string().min(7),
-  email: z.string().email().optional().or(z.literal('')),
-  address: z.string().min(3),
-  allergies: z.array(z.string()).optional(),
+  phone: z.string().trim().regex(/^[+\d\s()-]{7,20}$/),
+  email: z.string().email().optional(),
+  address: z.string().trim().min(3).max(300),
+  allergies: z.array(z.string().trim().min(1).max(100)).max(30).optional(),
   emergencyContact: z.object({
     name: z.string().min(2),
     relation: z.string().min(2),
@@ -61,6 +64,49 @@ const myProfileSchema = z.object({
     .optional(),
 });
 
+const supportRequestSchema = z.object({
+  category: z.enum(['APPOINTMENT', 'BILLING', 'MEDICAL_RECORD', 'OTHER']),
+  subject: z.string().trim().min(3).max(120),
+  message: z.string().trim().min(10).max(2000),
+});
+
+patientRouter.get(
+  '/support-requests',
+  authenticate,
+  requireRoles('PATIENT'),
+  asyncHandler(async (req, res) => {
+    if (!req.user?.patientId) throw new ApiError(403, 'FORBIDDEN', 'Patient identity is not linked');
+    const requests = await PatientSupportRequest.find({ patientId: req.user.patientId })
+      .sort({ createdAt: -1 })
+      .lean();
+    res.json({ data: requests });
+  })
+);
+
+patientRouter.post(
+  '/support-requests',
+  authenticate,
+  requireRoles('PATIENT'),
+  validateBody(supportRequestSchema),
+  asyncHandler(async (req, res) => {
+    if (!req.user?.patientId) throw new ApiError(403, 'FORBIDDEN', 'Patient identity is not linked');
+    const request = await PatientSupportRequest.create({
+      ...req.body,
+      patientId: req.user.patientId,
+    });
+    await recordAudit({
+      actorId: req.user.userId,
+      actorName: req.user.fullName,
+      actorRole: 'PATIENT',
+      action: 'CREATE_PATIENT_SUPPORT_REQUEST',
+      entityType: 'PatientSupportRequest',
+      entityId: String(request._id),
+      summary: `Opened patient support request: ${request.subject}`,
+    });
+    res.status(201).json({ data: request });
+  })
+);
+
 patientRouter.patch(
   '/my-profile',
   authenticate,
@@ -71,11 +117,34 @@ patientRouter.patch(
       throw new ApiError(403, 'FORBIDDEN', 'Patient identity not linked');
     }
 
-    const patient = await Patient.findByIdAndUpdate(
-      req.user.patientId,
-      { $set: req.body },
-      { new: true }
-    ).lean();
+    const session = await mongoose.startSession();
+    let patient: IPatient | null = null;
+    try {
+      patient = (await session.withTransaction(async () => {
+        const profile = await Patient.findById(req.user?.patientId).session(session);
+        const user = await User.findById(req.user?.userId).session(session);
+        if (!profile) throw new ApiError(404, 'PATIENT_NOT_FOUND', 'Patient not found');
+        if (!user || user.status !== 'ACTIVE') {
+          throw new ApiError(401, 'SESSION_INVALID', 'Your account is no longer active');
+        }
+        if (req.body.email && req.body.email.toLowerCase() !== user.email) {
+          const existingUser = await User.findOne({
+            email: req.body.email.toLowerCase(),
+            _id: { $ne: user._id },
+          }).session(session);
+          if (existingUser) throw new ApiError(409, 'EMAIL_IN_USE', 'That email address is already in use');
+          user.email = req.body.email.toLowerCase();
+        }
+        if (req.body.fullName) user.fullName = req.body.fullName;
+        if (req.body.phone) user.phone = req.body.phone;
+        profile.set(req.body);
+        if (req.body.email) profile.email = req.body.email.toLowerCase();
+        await Promise.all([profile.save({ session }), user.save({ session })]);
+        return profile;
+      })) ?? null;
+    } finally {
+      await session.endSession();
+    }
     if (!patient) throw new ApiError(404, 'PATIENT_NOT_FOUND', 'Patient not found');
 
     await recordAudit({
@@ -203,9 +272,10 @@ patientRouter.get(
 patientRouter.get(
   '/:id',
   authenticate,
+  requireRoles('ADMIN', 'DOCTOR', 'NURSE', 'RECEPTIONIST', 'LAB_TECH', 'PHARMACIST', 'BILLING', 'PATIENT'),
   asyncHandler(async (req, res) => {
     const { id } = req.params;
-    if (req.user?.role === 'PATIENT' && req.user.patientId !== id) {
+    if (req.user?.role === 'PATIENT' && (!req.user.patientId || req.user.patientId !== id)) {
       throw new ApiError(403, 'FORBIDDEN', 'Patients can only view their own medical records');
     }
 

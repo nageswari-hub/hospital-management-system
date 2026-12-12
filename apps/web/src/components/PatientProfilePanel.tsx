@@ -9,6 +9,7 @@ import {
   User,
 } from 'lucide-react';
 import { apiRequest, formatDate } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
 import type { PatientRecord } from '../lib/types';
 import { StatusBadge } from './StatusBadge';
 
@@ -18,6 +19,7 @@ interface PatientProfilePanelProps {
 }
 
 export function PatientProfilePanel({ patient, onUpdated }: PatientProfilePanelProps) {
+  const { refreshUser } = useAuth();
   const [fullName, setFullName] = useState(patient.fullName);
   const [phone, setPhone] = useState(patient.phone);
   const [email, setEmail] = useState(patient.email ?? '');
@@ -85,6 +87,7 @@ export function PatientProfilePanel({ patient, onUpdated }: PatientProfilePanelP
       });
       setFeedback({ type: 'success', message: 'Profile updated successfully.' });
       await onUpdated();
+      await refreshUser();
     } catch (err) {
       setFeedback({ type: 'error', message: err instanceof Error ? err.message : 'Failed to update profile' });
     } finally {
@@ -194,7 +197,7 @@ export function PatientProfilePanel({ patient, onUpdated }: PatientProfilePanelP
           </div>
           <div>
             <label className="block font-medium text-slate-700 mb-1">Email Address</label>
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full px-3 py-1.5 rounded-lg border border-slate-300" />
+            <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="w-full px-3 py-1.5 rounded-lg border border-slate-300" />
           </div>
           <div>
             <label className="block font-medium text-slate-700 mb-1">Address</label>

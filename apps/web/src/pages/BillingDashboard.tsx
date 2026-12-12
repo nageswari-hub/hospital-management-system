@@ -21,6 +21,9 @@ import { Modal } from '../components/Modal';
 import { PatientBillingPanel } from '../components/PatientBillingPanel';
 import { PaymentManagementPanel } from '../components/PaymentManagementPanel';
 import { BillingSettingsPanel } from '../components/BillingSettingsPanel';
+import { BillingNotificationsPanel } from '../components/BillingNotificationsPanel';
+import { FinancialAnalyticsPanel } from '../components/FinancialAnalyticsPanel';
+import { InsuranceClaimsPanel } from '../components/InsuranceClaimsPanel';
 import { StatusBadge } from '../components/StatusBadge';
 import { apiRequest, formatDate, formatDateTime, formatINR } from '../lib/api';
 import type {
@@ -280,18 +283,12 @@ export function BillingDashboard({
         <PaymentManagementPanel invoices={invoices} onRefresh={load} />
       ) : section === 'settings' ? (
         <BillingSettingsPanel />
-      ) : section !== 'overview' &&
-        section !== 'patient-billing' &&
-        section !== 'invoices' ? (
-        <div className="bg-white rounded-xl border border-slate-200 p-8 text-center space-y-2 shadow-xs">
-          <h3 className="text-base font-semibold text-slate-900 capitalize">
-            {section.replace('-', ' ')} Module
-          </h3>
-          <p className="text-xs text-slate-500">
-            This Billing &amp; Claims module is wired to its route and ready for
-            feature activation.
-          </p>
-        </div>
+      ) : section === 'analytics' ? (
+        <FinancialAnalyticsPanel />
+      ) : section === 'claims' ? (
+        <InsuranceClaimsPanel claims={claims} invoices={invoices} patients={patients} onRefresh={load} />
+      ) : section === 'notifications' ? (
+        <BillingNotificationsPanel />
       ) : (
         <>
           {section === 'overview' && (

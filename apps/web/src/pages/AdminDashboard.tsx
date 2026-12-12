@@ -36,10 +36,22 @@ interface DepartmentItem {
   active: boolean;
 }
 
+interface SupportRequestItem {
+  _id: string;
+  category: string;
+  subject: string;
+  message: string;
+  status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED';
+  createdAt: string;
+  patientId?: { fullName?: string; mrn?: string };
+}
+
 export function AdminDashboard() {
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
   const [users, setUsers] = useState<StaffUser[]>([]);
   const [departments, setDepartments] = useState<DepartmentItem[]>([]);
+  const [supportRequests, setSupportRequests] = useState<SupportRequestItem[]>([]);
+  const [updatingSupportId, setUpdatingSupportId] = useState<string | null>(null);
   const [roleFilter, setRoleFilter] = useState<string>('ALL');
   const [auditQuery, setAuditQuery] = useState<string>('');
   const [deptModal, setDeptModal] = useState(false);
@@ -47,14 +59,16 @@ export function AdminDashboard() {
   const [error, setError] = useState('');
 
   async function load() {
-    const [ov, usr, depts] = await Promise.all([
+    const [ov, usr, depts, requests] = await Promise.all([
       apiRequest<DashboardOverview>('/dashboard/overview'),
       apiRequest<StaffUser[]>('/admin/users'),
       apiRequest<DepartmentItem[]>('/admin/departments'),
+      apiRequest<SupportRequestItem[]>('/admin/support-requests'),
     ]);
     setOverview(ov);
     setUsers(usr);
     setDepartments(depts);
+    setSupportRequests(requests);
   }
 
   useEffect(() => {
@@ -94,6 +108,22 @@ export function AdminDashboard() {
       await load();
     } catch (err) {
       setError((err as Error).message);
+    }
+  }
+
+  async function updateSupportStatus(id: string, status: SupportRequestItem['status']) {
+    setError('');
+    setUpdatingSupportId(id);
+    try {
+      await apiRequest(`/admin/support-requests/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setUpdatingSupportId(null);
     }
   }
 
@@ -341,6 +371,20 @@ export function AdminDashboard() {
             </table>
           </div>
         </div>
+
+        <section className="rounded-xl border border-slate-200 bg-white p-5">
+          <h3 className="mb-3 text-sm font-semibold text-slate-900">Patient Support Requests</h3>
+          {supportRequests.length === 0 ? <p className="text-xs text-slate-500">No support requests.</p> : (
+            <div className="space-y-2">{supportRequests.map((request) => (
+              <article key={request._id} className="flex flex-col gap-3 rounded-lg border border-slate-100 p-3 sm:flex-row sm:items-start sm:justify-between">
+                <div><div className="text-xs font-semibold text-slate-900">{request.subject} <span className="font-normal text-slate-500">— {request.patientId?.fullName} ({request.patientId?.mrn})</span></div><p className="mt-1 text-xs text-slate-600">{request.message}</p><p className="mt-1 text-[10px] text-slate-400">{request.category.replace('_', ' ')} • {formatDateTime(request.createdAt)}</p></div>
+                <select aria-label={`Update support request ${request.subject}`} disabled={updatingSupportId === request._id} value={request.status} onChange={(e) => void updateSupportStatus(request._id, e.target.value as SupportRequestItem['status'])} className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs">
+                  <option value="OPEN">Open</option><option value="IN_PROGRESS">In progress</option><option value="RESOLVED">Resolved</option>
+                </select>
+              </article>
+            ))}</div>
+          )}
+        </section>
 
         <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-5">
           <div className="flex items-start justify-between gap-2 mb-3">

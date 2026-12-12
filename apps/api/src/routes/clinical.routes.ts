@@ -9,7 +9,9 @@ import { Consultation } from '../models/Consultation.js';
 import { Prescription } from '../models/Prescription.js';
 import { LabOrder } from '../models/LabOrder.js';
 import { Medicine } from '../models/Medicine.js';
+import { Doctor } from '../models/Doctor.js';
 import { recordAudit } from '../utils/audit.js';
+import { createServiceInvoice } from '../utils/serviceInvoice.js';
 
 export const clinicalRouter = Router();
 
@@ -81,6 +83,10 @@ clinicalRouter.get(
   requireRoles('ADMIN', 'DOCTOR', 'NURSE'),
   asyncHandler(async (req, res) => {
     const filter: Record<string, unknown> = {};
+    if (req.user?.role === 'DOCTOR') {
+      if (!req.user.doctorId) throw new ApiError(403, 'FORBIDDEN', 'Doctor identity is not linked');
+      filter.doctorId = req.user.doctorId;
+    }
     if (typeof req.query.status === 'string' && req.query.status.trim()) {
       filter.status = req.query.status.trim();
     }
@@ -111,10 +117,18 @@ clinicalRouter.post(
     const resolvedIcd10Code = body.icd10Code ?? body.diagnosisCode;
     const resolvedIcd10Description = body.icd10Description ?? body.diagnosisName;
 
+    if (req.user?.role === 'DOCTOR' && (!req.user.doctorId || (body.doctorId && body.doctorId !== req.user.doctorId))) {
+      throw new ApiError(403, 'FORBIDDEN', 'Doctors can only create consultations under their own identity');
+    }
+
     if (!body.appointmentId) {
+        const patientDoctor = await Doctor.findById(
+          req.user?.role === 'DOCTOR' ? req.user.doctorId : body.doctorId
+        );
+      if (!patientDoctor) throw new ApiError(404, 'DOCTOR_NOT_FOUND', 'Doctor not found');
       const consultation = await Consultation.create({
         patientId: body.patientId,
-        doctorId: body.doctorId,
+        doctorId: req.user?.role === 'DOCTOR' ? req.user.doctorId : body.doctorId,
         chiefComplaint: body.chiefComplaint,
         clinicalNotes: body.clinicalNotes,
         icd10Code: resolvedIcd10Code,
@@ -124,6 +138,18 @@ clinicalRouter.post(
         status: body.status ?? 'waiting',
         followUpDate: body.followUpDate ? new Date(body.followUpDate) : undefined,
       });
+      if (patientDoctor.consultationFeeMinor > 0) {
+        await createServiceInvoice({
+          sourceKey: `consultation:${consultation._id}`,
+          patientId: consultation.patientId,
+          departmentName: 'General',
+          category: 'CONSULTATION',
+          description: `Consultation with ${patientDoctor.fullName}`,
+          quantity: 1,
+          unitPriceMinor: patientDoctor.consultationFeeMinor,
+          recordedByName: req.user?.fullName ?? 'Doctor',
+        });
+      }
 
       await recordAudit({
         actorId: req.user?.userId,
@@ -143,6 +169,12 @@ clinicalRouter.post(
     if (!appointment) {
       throw new ApiError(404, 'APPOINTMENT_NOT_FOUND', 'Appointment not found');
     }
+    if (req.user?.role === 'DOCTOR' && String(appointment.doctorId) !== req.user.doctorId) {
+      throw new ApiError(403, 'FORBIDDEN', 'Doctors can only consult their own appointments');
+    }
+    if (appointment.status !== 'CHECKED_IN' && appointment.status !== 'IN_CONSULTATION') {
+      throw new ApiError(409, 'APPOINTMENT_NOT_READY', 'Check in the patient before completing a consultation');
+    }
 
     const session = await mongoose.startSession();
     try {
@@ -151,6 +183,8 @@ clinicalRouter.post(
       const createdLabOrders: unknown[] = [];
 
       await session.withTransaction(async () => {
+        const doctor = await Doctor.findById(appointment.doctorId).session(session);
+        if (!doctor) throw new ApiError(404, 'DOCTOR_NOT_FOUND', 'Doctor not found');
         const [consultation] = await Consultation.create(
           [
             {
@@ -170,6 +204,19 @@ clinicalRouter.post(
           { session }
         );
         createdConsultation = consultation;
+        if (doctor.consultationFeeMinor > 0) {
+          await createServiceInvoice({
+            sourceKey: `consultation:${consultation._id}`,
+            patientId: appointment.patientId,
+            departmentName: 'General',
+            category: 'CONSULTATION',
+            description: `Consultation with ${doctor.fullName}`,
+            quantity: 1,
+            unitPriceMinor: doctor.consultationFeeMinor,
+            recordedByName: req.user?.fullName ?? 'Doctor',
+            session,
+          });
+        }
 
         if (body.prescriptionItems && body.prescriptionItems.length > 0) {
           const medIds = body.prescriptionItems.map((i: { medicineId: string }) => i.medicineId);
@@ -236,6 +283,19 @@ clinicalRouter.post(
               ],
               { session }
             );
+            if (test.priceMinor > 0) {
+              await createServiceInvoice({
+                sourceKey: `lab:${order._id}`,
+                patientId: appointment.patientId,
+                departmentName: 'Laboratory',
+                category: 'LAB',
+                description: test.testName,
+                quantity: 1,
+                unitPriceMinor: test.priceMinor,
+                recordedByName: req.user?.fullName ?? 'Doctor',
+                session,
+              });
+            }
             createdLabOrders.push(order);
           }
         }

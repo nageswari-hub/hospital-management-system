@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { AuthProvider, ROLE_HOME, useAuth } from './context/AuthContext';
 import type { UserRole } from './lib/types';
 import { LoginPage } from './pages/LoginPage';
+import { PatientRegistrationPage } from './pages/PatientRegistrationPage';
 import { AdminDashboard } from './pages/AdminDashboard';
 import { DoctorDashboard } from './pages/DoctorDashboard';
 import { ReceptionDashboard } from './pages/ReceptionDashboard';
@@ -54,12 +55,13 @@ export function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/register" element={<PatientRegistrationPage />} />
           <Route path="/" element={<HomeRedirect />} />
 
           <Route
             path="/dashboard/admin"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute roles={['ADMIN']}>
                 <AdminDashboard />
               </ProtectedRoute>
             }
@@ -67,7 +69,7 @@ export function App() {
           <Route
             path="/dashboard/doctor"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute roles={['ADMIN', 'DOCTOR']}>
                 <DoctorDashboard />
               </ProtectedRoute>
             }
@@ -75,7 +77,7 @@ export function App() {
           <Route
             path="/dashboard/reception"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute roles={['ADMIN', 'RECEPTIONIST']}>
                 <ReceptionDashboard />
               </ProtectedRoute>
             }
@@ -83,7 +85,7 @@ export function App() {
           <Route
             path="/dashboard/nurse"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute roles={['ADMIN', 'NURSE', 'DOCTOR']}>
                 <NurseDashboard />
               </ProtectedRoute>
             }
@@ -91,7 +93,7 @@ export function App() {
           <Route
             path="/dashboard/lab"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute roles={['ADMIN', 'LAB_TECH']}>
                 <LabDashboard />
               </ProtectedRoute>
             }
@@ -99,7 +101,7 @@ export function App() {
           <Route
             path="/dashboard/pharmacy"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute roles={['ADMIN', 'PHARMACIST']}>
                 <PharmacyDashboard />
               </ProtectedRoute>
             }
@@ -173,7 +175,7 @@ export function App() {
           <Route
             path="/dashboard/patient"
             element={
-              <ProtectedRoute roles={['ADMIN', 'PATIENT']}>
+              <ProtectedRoute roles={['PATIENT']}>
                 <PatientDashboard section="overview" />
               </ProtectedRoute>
             }
@@ -181,7 +183,7 @@ export function App() {
           <Route
             path="/dashboard/patient/profile"
             element={
-              <ProtectedRoute roles={['ADMIN', 'PATIENT']}>
+              <ProtectedRoute roles={['PATIENT']}>
                 <PatientDashboard section="profile" />
               </ProtectedRoute>
             }
@@ -189,7 +191,7 @@ export function App() {
           <Route
             path="/dashboard/patient/appointments"
             element={
-              <ProtectedRoute roles={['ADMIN', 'PATIENT']}>
+              <ProtectedRoute roles={['PATIENT']}>
                 <PatientDashboard section="appointments" />
               </ProtectedRoute>
             }
@@ -197,7 +199,7 @@ export function App() {
           <Route
             path="/dashboard/patient/queue"
             element={
-              <ProtectedRoute roles={['ADMIN', 'PATIENT']}>
+              <ProtectedRoute roles={['PATIENT']}>
                 <PatientDashboard section="queue" />
               </ProtectedRoute>
             }
@@ -205,7 +207,7 @@ export function App() {
           <Route
             path="/dashboard/patient/records"
             element={
-              <ProtectedRoute roles={['ADMIN', 'PATIENT']}>
+              <ProtectedRoute roles={['PATIENT']}>
                 <PatientDashboard section="records" />
               </ProtectedRoute>
             }
@@ -213,7 +215,7 @@ export function App() {
           <Route
             path="/dashboard/patient/labs"
             element={
-              <ProtectedRoute roles={['ADMIN', 'PATIENT']}>
+              <ProtectedRoute roles={['PATIENT']}>
                 <PatientDashboard section="labs" />
               </ProtectedRoute>
             }
@@ -221,7 +223,7 @@ export function App() {
           <Route
             path="/dashboard/patient/prescriptions"
             element={
-              <ProtectedRoute roles={['ADMIN', 'PATIENT']}>
+              <ProtectedRoute roles={['PATIENT']}>
                 <PatientDashboard section="prescriptions" />
               </ProtectedRoute>
             }
@@ -229,7 +231,7 @@ export function App() {
           <Route
             path="/dashboard/patient/billing"
             element={
-              <ProtectedRoute roles={['ADMIN', 'PATIENT']}>
+              <ProtectedRoute roles={['PATIENT']}>
                 <PatientDashboard section="billing" />
               </ProtectedRoute>
             }
@@ -237,7 +239,7 @@ export function App() {
           <Route
             path="/dashboard/patient/health"
             element={
-              <ProtectedRoute roles={['ADMIN', 'PATIENT']}>
+              <ProtectedRoute roles={['PATIENT']}>
                 <PatientDashboard section="health" />
               </ProtectedRoute>
             }
@@ -245,7 +247,7 @@ export function App() {
           <Route
             path="/dashboard/patient/telemedicine"
             element={
-              <ProtectedRoute roles={['ADMIN', 'PATIENT']}>
+              <ProtectedRoute roles={['PATIENT']}>
                 <PatientDashboard section="telemedicine" />
               </ProtectedRoute>
             }
@@ -253,7 +255,7 @@ export function App() {
           <Route
             path="/dashboard/patient/notifications"
             element={
-              <ProtectedRoute roles={['ADMIN', 'PATIENT']}>
+              <ProtectedRoute roles={['PATIENT']}>
                 <PatientDashboard section="notifications" />
               </ProtectedRoute>
             }
@@ -261,7 +263,7 @@ export function App() {
           <Route
             path="/dashboard/patient/support"
             element={
-              <ProtectedRoute roles={['ADMIN', 'PATIENT']}>
+              <ProtectedRoute roles={['PATIENT']}>
                 <PatientDashboard section="support" />
               </ProtectedRoute>
             }
@@ -269,7 +271,7 @@ export function App() {
           <Route
             path="/dashboard/patient/privacy"
             element={
-              <ProtectedRoute roles={['ADMIN', 'PATIENT']}>
+              <ProtectedRoute roles={['PATIENT']}>
                 <PatientDashboard section="privacy" />
               </ProtectedRoute>
             }

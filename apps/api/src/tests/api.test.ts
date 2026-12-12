@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createApp } from '../app.js';
 import { connectDatabase, disconnectDatabase } from '../config/database.js';
+import { env } from '../config/env.js';
+import { Invoice } from '../models/Invoice.js';
+import { Patient } from '../models/Patient.js';
 import { seedAllData } from '../seed/seedData.js';
+import { createServiceInvoice } from '../utils/serviceInvoice.js';
 
 let server: http.Server;
 let baseUrl = '';
@@ -21,6 +25,8 @@ async function apiFetch(path: string, options: RequestInit = {}) {
 }
 
 test.before(async () => {
+  env.mongodbUri = '';
+  env.allowInMemoryFallback = true;
   await connectDatabase();
   await seedAllData();
   const app = createApp();
@@ -55,6 +61,17 @@ test('Demo login and RBAC protect admin routes from Patient role', async () => {
     headers: { Authorization: `Bearer ${patientToken}` },
   });
   assert.equal(forbidden.status, 403);
+
+  const supportForbidden = await apiFetch('/admin/support-requests', {
+    headers: { Authorization: `Bearer ${patientToken}` },
+  });
+  assert.equal(supportForbidden.status, 403);
+
+  const patientOverview = await apiFetch('/dashboard/overview', {
+    headers: { Authorization: `Bearer ${patientToken}` },
+  });
+  assert.deepEqual(patientOverview.body.data.kpis, {});
+  assert.deepEqual(patientOverview.body.data.recentAudit, []);
 
   const adminLogin = await apiFetch('/auth/demo-login', {
     method: 'POST',
@@ -106,4 +123,25 @@ test('Pharmacy dispense transaction atomically decrements medicine stock', async
     (m: { _id: string }) => m._id === rx.items[0].medicineId
   );
   assert.equal(firstMedAfter.stockQty, firstMedBefore.stockQty - rx.items[0].quantity);
+});
+
+test('Service invoices are idempotent for a source event', async () => {
+  const patient = await Patient.findOne();
+  assert.ok(patient);
+  const sourceKey = `test:${Date.now()}`;
+  const input = {
+    sourceKey,
+    patientId: patient._id,
+    departmentName: 'General',
+    category: 'CONSULTATION' as const,
+    description: 'Test consultation',
+    quantity: 1,
+    unitPriceMinor: 10000,
+    recordedByName: 'Test',
+  };
+
+  const first = await createServiceInvoice(input);
+  const second = await createServiceInvoice(input);
+  assert.equal(String(second._id), String(first._id));
+  assert.equal(await Invoice.countDocuments({ sourceKey }), 1);
 });

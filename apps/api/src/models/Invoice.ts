@@ -27,6 +27,7 @@ export interface IPaymentEntry {
 
 export interface IInvoice extends Document {
   invoiceNumber: string;
+  sourceKey?: string;
   patientId: mongoose.Types.ObjectId;
   departmentName: string;
   items: IInvoiceItem[];
@@ -48,6 +49,7 @@ export interface IInvoice extends Document {
 const invoiceSchema = new Schema<IInvoice>(
   {
     invoiceNumber: { type: String, required: true, unique: true, uppercase: true, trim: true },
+    sourceKey: { type: String, unique: true, sparse: true, trim: true },
     patientId: { type: Schema.Types.ObjectId, ref: 'Patient', required: true },
     departmentName: { type: String, required: true, default: 'General' },
     items: [

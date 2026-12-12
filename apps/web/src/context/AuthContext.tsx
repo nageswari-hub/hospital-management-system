@@ -7,6 +7,8 @@ interface AuthContextValue {
   loading: boolean;
   login: (email: string, password: string) => Promise<AuthUser>;
   demoLogin: (role: UserRole) => Promise<AuthUser>;
+  registerPatient: (details: Record<string, string>) => Promise<AuthUser>;
+  refreshUser: () => Promise<void>;
   logout: () => void;
 }
 
@@ -71,6 +73,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return data.user;
   }
 
+  async function registerPatient(details: Record<string, string>): Promise<AuthUser> {
+    const data = await apiRequest<{ token: string; user: AuthUser }>('/auth/register-patient', {
+      method: 'POST',
+      body: JSON.stringify(details),
+    });
+    localStorage.setItem('hms_token', data.token);
+    localStorage.setItem('hms_user', JSON.stringify(data.user));
+    setUser(data.user);
+    return data.user;
+  }
+
+  async function refreshUser(): Promise<void> {
+    const me = await apiRequest<AuthUser>('/auth/me');
+    localStorage.setItem('hms_user', JSON.stringify(me));
+    setUser(me);
+  }
+
   function logout() {
     if (localStorage.getItem('hms_token')) {
       void apiRequest('/auth/logout', { method: 'POST' }).catch(() => {});
@@ -81,7 +100,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, demoLogin, logout }}>
+    <AuthContext.Provider value={{ user, loading, login, demoLogin, registerPatient, refreshUser, logout }}>
       {children}
     </AuthContext.Provider>
   );

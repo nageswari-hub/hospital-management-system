@@ -175,6 +175,7 @@ const notificationPrefs = {
 billingRouter.get(
   '/providers',
   authenticate,
+  requireRoles('ADMIN', 'BILLING', 'RECEPTIONIST'),
   asyncHandler(async (_req, res) => {
     const providers = await InsuranceProvider.find().sort({ name: 1 }).lean();
     res.json({ data: providers });
@@ -669,9 +670,13 @@ billingRouter.get(
 billingRouter.get(
   '/invoices',
   authenticate,
+  requireRoles('ADMIN', 'BILLING', 'RECEPTIONIST', 'PATIENT'),
   asyncHandler(async (req, res) => {
     const filter: Record<string, unknown> = {};
 
+    if (req.user?.role === 'PATIENT' && !req.user.patientId) {
+      throw new ApiError(403, 'FORBIDDEN', 'Patient identity is not linked');
+    }
     if (req.user?.role === 'PATIENT' && req.user.patientId) {
       filter.patientId = req.user.patientId;
     }

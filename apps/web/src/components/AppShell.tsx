@@ -46,10 +46,10 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Doctor Clinical', to: '/dashboard/doctor', icon: Stethoscope, roles: ['ADMIN', 'DOCTOR'] },
   { label: 'Reception & OPD', to: '/dashboard/reception', icon: CalendarClock, roles: ['ADMIN', 'RECEPTIONIST'] },
   { label: 'Nurse & Ward Beds', to: '/dashboard/nurse', icon: BedDouble, roles: ['ADMIN', 'NURSE', 'DOCTOR'] },
-  { label: 'Lab & Diagnostics', to: '/dashboard/lab', icon: FlaskConical, roles: ['ADMIN', 'LAB_TECH', 'DOCTOR'] },
+  { label: 'Lab & Diagnostics', to: '/dashboard/lab', icon: FlaskConical, roles: ['ADMIN', 'LAB_TECH'] },
   { label: 'Pharmacy & Stock', to: '/dashboard/pharmacy', icon: Pill, roles: ['ADMIN', 'PHARMACIST'] },
   { label: 'Billing & Claims', to: '/dashboard/billing', icon: CreditCard, roles: ['ADMIN', 'BILLING', 'RECEPTIONIST'] },
-  { label: 'Patient Portal', to: '/dashboard/patient', icon: HeartPulse, roles: ['ADMIN', 'PATIENT'] },
+  { label: 'Patient Portal', to: '/dashboard/patient', icon: HeartPulse, roles: ['PATIENT'] },
   { label: 'Phases & Tech Stack', to: '/architecture', icon: Layers, roles: ['ADMIN', 'DOCTOR', 'NURSE', 'RECEPTIONIST', 'LAB_TECH', 'PHARMACIST', 'BILLING', 'PATIENT'] },
 ];
 
@@ -65,19 +65,19 @@ const BILLING_SUBMENU: NavItem[] = [
 ];
 
 const PATIENT_SUBMENU: NavItem[] = [
-  { label: 'Patient Dashboard', to: '/dashboard/patient', icon: LayoutDashboard, roles: ['ADMIN', 'PATIENT'] },
-  { label: 'My Profile', to: '/dashboard/patient/profile', icon: User, roles: ['ADMIN', 'PATIENT'] },
-  { label: 'Appointments', to: '/dashboard/patient/appointments', icon: CalendarClock, roles: ['ADMIN', 'PATIENT'] },
-  { label: 'Live Queue Tracking', to: '/dashboard/patient/queue', icon: Activity, roles: ['ADMIN', 'PATIENT'] },
-  { label: 'Digital Medical Records', to: '/dashboard/patient/records', icon: FileText, roles: ['ADMIN', 'PATIENT'] },
-  { label: 'Lab Reports', to: '/dashboard/patient/labs', icon: FlaskConical, roles: ['ADMIN', 'PATIENT'] },
-  { label: 'Prescriptions', to: '/dashboard/patient/prescriptions', icon: Pill, roles: ['ADMIN', 'PATIENT'] },
-  { label: 'Online Payments & Billing', to: '/dashboard/patient/billing', icon: CreditCard, roles: ['ADMIN', 'PATIENT'] },
-  { label: 'Health Monitoring', to: '/dashboard/patient/health', icon: HeartPulse, roles: ['ADMIN', 'PATIENT'] },
-  { label: 'Telemedicine', to: '/dashboard/patient/telemedicine', icon: Video, roles: ['ADMIN', 'PATIENT'] },
-  { label: 'Notifications', to: '/dashboard/patient/notifications', icon: Bell, roles: ['ADMIN', 'PATIENT'] },
-  { label: 'Support & Feedback', to: '/dashboard/patient/support', icon: MessageSquare, roles: ['ADMIN', 'PATIENT'] },
-  { label: 'Privacy & Security', to: '/dashboard/patient/privacy', icon: Lock, roles: ['ADMIN', 'PATIENT'] },
+  { label: 'Patient Dashboard', to: '/dashboard/patient', icon: LayoutDashboard, roles: ['PATIENT'] },
+  { label: 'My Profile', to: '/dashboard/patient/profile', icon: User, roles: ['PATIENT'] },
+  { label: 'Appointments', to: '/dashboard/patient/appointments', icon: CalendarClock, roles: ['PATIENT'] },
+  { label: 'Live Queue Tracking', to: '/dashboard/patient/queue', icon: Activity, roles: ['PATIENT'] },
+  { label: 'Digital Medical Records', to: '/dashboard/patient/records', icon: FileText, roles: ['PATIENT'] },
+  { label: 'Lab Reports', to: '/dashboard/patient/labs', icon: FlaskConical, roles: ['PATIENT'] },
+  { label: 'Prescriptions', to: '/dashboard/patient/prescriptions', icon: Pill, roles: ['PATIENT'] },
+  { label: 'Online Payments & Billing', to: '/dashboard/patient/billing', icon: CreditCard, roles: ['PATIENT'] },
+  { label: 'Health Monitoring', to: '/dashboard/patient/health', icon: HeartPulse, roles: ['PATIENT'] },
+  { label: 'Telemedicine', to: '/dashboard/patient/telemedicine', icon: Video, roles: ['PATIENT'] },
+  { label: 'Notifications', to: '/dashboard/patient/notifications', icon: Bell, roles: ['PATIENT'] },
+  { label: 'Support & Feedback', to: '/dashboard/patient/support', icon: MessageSquare, roles: ['PATIENT'] },
+  { label: 'Privacy & Security', to: '/dashboard/patient/privacy', icon: Lock, roles: ['PATIENT'] },
 ];
 
 const ALL_ROLES: Array<{ role: UserRole; label: string }> = [
