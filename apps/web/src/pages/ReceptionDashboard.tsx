@@ -118,6 +118,11 @@ function isValidPhone(phone: string): boolean {
   );
 }
 
+function getLocalDateTimeInputValue(date: Date): string {
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 16);
+}
+
 export function ReceptionDashboard() {
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
   const [patients, setPatients] = useState<PatientRecord[]>([]);
@@ -137,6 +142,7 @@ export function ReceptionDashboard() {
   const [loadingQueue, setLoadingQueue] = useState(true);
   const [refreshingQueue, setRefreshingQueue] = useState(false);
   const [submittingPatient, setSubmittingPatient] = useState(false);
+  const [submittingAppointment, setSubmittingAppointment] = useState(false);
 
   const [registeredBanner, setRegisteredBanner] = useState<{
     fullName: string;
@@ -158,7 +164,7 @@ export function ReceptionDashboard() {
   const [apptForm, setApptForm] = useState({
     patientId: '',
     doctorId: '',
-    slotLabel: '04:00 PM',
+    scheduledAt: getLocalDateTimeInputValue(new Date(Date.now() + 60 * 60_000)),
     visitType: 'OPD',
     priority: 'NORMAL',
     reason: '',
@@ -365,14 +371,21 @@ export function ReceptionDashboard() {
       return;
     }
 
+    setSubmittingAppointment(true);
     try {
+      const scheduledAt = new Date(apptForm.scheduledAt);
+      if (Number.isNaN(scheduledAt.getTime()) || scheduledAt.getTime() <= Date.now()) {
+        setError('Choose an appointment date and time in the future.');
+        return;
+      }
       const created = await apiRequest<AppointmentRecord>(
         '/appointments',
         {
           method: 'POST',
           body: JSON.stringify({
             ...apptForm,
-            scheduledAt: new Date().toISOString(),
+            scheduledAt: scheduledAt.toISOString(),
+            slotLabel: scheduledAt.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }),
           }),
         }
       );
@@ -398,6 +411,8 @@ export function ReceptionDashboard() {
       await load(query);
     } catch (err) {
       setError((err as Error).message);
+    } finally {
+      setSubmittingAppointment(false);
     }
   }
 
@@ -1190,18 +1205,23 @@ export function ReceptionDashboard() {
             </select>
           </div>
 
-          <div className="grid grid-cols-3 gap-2">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Appointment date and time</label>
             <input
-              value={apptForm.slotLabel}
+              type="datetime-local"
+              min={getLocalDateTimeInputValue(new Date(Date.now() + 60_000))}
+              required
+              value={apptForm.scheduledAt}
               onChange={(event) =>
                 setApptForm({
                   ...apptForm,
-                  slotLabel: event.target.value,
+                  scheduledAt: event.target.value,
                 })
               }
-              className="px-2.5 py-2 rounded-lg border border-slate-300 text-xs"
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
             />
-
+          </div>
+          <div className="grid grid-cols-2 gap-2">
             <select
               value={apptForm.visitType}
               onChange={(event) =>
@@ -1248,9 +1268,10 @@ export function ReceptionDashboard() {
 
           <button
             type="submit"
-            className="w-full py-2.5 rounded-xl bg-teal-600 text-white text-sm font-semibold"
+            disabled={submittingAppointment}
+            className="w-full py-2.5 rounded-xl bg-teal-600 text-white text-sm font-semibold disabled:opacity-60"
           >
-            Generate Token & Schedule
+            {submittingAppointment ? 'Scheduling...' : 'Generate Token & Schedule'}
           </button>
         </form>
       </Modal>
