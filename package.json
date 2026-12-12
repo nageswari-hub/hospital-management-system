@@ -17,6 +17,6 @@
     "pdf": "python scripts/generate_blueprint_pdf.py"
   },
   "devDependencies": {
-    "concurrently": "^9.1.2"
+    "concurrently": "^10.1.0"
   }
 }
