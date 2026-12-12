@@ -88,6 +88,27 @@ test('Demo login and RBAC protect admin routes from Patient role', async () => {
   assert.ok(overview.body.data.kpis.totalBeds >= 12);
 });
 
+test('Production rejects demo login and seeded demo accounts', async () => {
+  const previous = { nodeEnv: env.nodeEnv, enableDemoLogin: env.enableDemoLogin };
+  try {
+    env.nodeEnv = 'production';
+    env.enableDemoLogin = false;
+    const demoLogin = await apiFetch('/auth/demo-login', {
+      method: 'POST',
+      body: JSON.stringify({ role: 'PATIENT' }),
+    });
+    assert.equal(demoLogin.status, 403);
+
+    const seededAccountLogin = await apiFetch('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'patient@medcorehms.com', password: 'Hospital@123' }),
+    });
+    assert.equal(seededAccountLogin.status, 401);
+  } finally {
+    Object.assign(env, previous);
+  }
+});
+
 test('Pharmacy dispense transaction atomically decrements medicine stock', async () => {
   const pharmLogin = await apiFetch('/auth/demo-login', {
     method: 'POST',

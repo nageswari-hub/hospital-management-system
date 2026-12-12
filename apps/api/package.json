@@ -9,7 +9,9 @@
     "start": "node dist/server.js",
     "seed": "tsx src/seed/runSeed.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/tests/*.test.ts"
+    "test": "tsx --test src/tests/*.test.ts",
+    "test:unit": "tsx --test src/tests/billingMetrics.test.ts src/tests/patientPortalMetrics.test.ts src/tests/productionConfig.test.ts",
+    "test:integration": "tsx --test src/tests/api.test.ts src/tests/httpSecurity.test.ts src/tests/appRoot.test.ts"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

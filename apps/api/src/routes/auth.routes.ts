@@ -13,6 +13,19 @@ import { env } from '../config/env.js';
 
 export const authRouter = Router();
 
+const legacyDemoEmails = new Set([
+  'admin@medcorehms.com',
+  'doctor@medcorehms.com',
+  'doctor2@medcorehms.com',
+  'doctor3@medcorehms.com',
+  'nurse@medcorehms.com',
+  'reception@medcorehms.com',
+  'lab@medcorehms.com',
+  'pharmacy@medcorehms.com',
+  'billing@medcorehms.com',
+  'patient@medcorehms.com',
+]);
+
 const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(4),
@@ -94,9 +107,16 @@ authRouter.post(
   validateBody(loginSchema),
   asyncHandler(async (req, res) => {
     const { email, password } = req.body;
-    const user = await User.findOne({ email: email.toLowerCase() });
+    const normalizedEmail = email.toLowerCase();
+    const user = await User.findOne({ email: normalizedEmail });
     if (!user || user.status !== 'ACTIVE') {
       throw new ApiError(401, 'INVALID_CREDENTIALS', 'Invalid email or inactive account');
+    }
+    if (
+      env.nodeEnv === 'production' &&
+      (user.isDemo || legacyDemoEmails.has(normalizedEmail))
+    ) {
+      throw new ApiError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
     }
 
     const valid = await bcrypt.compare(password, user.passwordHash);
@@ -126,6 +146,9 @@ authRouter.post(
   '/demo-login',
   validateBody(demoLoginSchema),
   asyncHandler(async (req, res) => {
+    if (!env.enableDemoLogin) {
+      throw new ApiError(403, 'DEMO_LOGIN_DISABLED', 'Demo login is disabled');
+    }
     const { role } = req.body as { role: UserRole };
     const user = await User.findOne({ role, status: 'ACTIVE' }).sort({ createdAt: 1 });
     if (!user) {

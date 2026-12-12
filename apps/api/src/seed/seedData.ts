@@ -16,6 +16,7 @@ import { InsuranceClaim } from '../models/InsuranceClaim.js';
 import { AuditLog } from '../models/AuditLog.js';
 
 export async function seedIfEmpty(): Promise<boolean> {
+  if (!env.enableDemoSeed) return false;
   const existingUsers = await User.countDocuments();
   if (existingUsers > 0) return false;
   await seedAllData();
@@ -23,6 +24,10 @@ export async function seedIfEmpty(): Promise<boolean> {
 }
 
 export async function seedAllData(): Promise<void> {
+  if (!env.enableDemoSeed) {
+    throw new Error('Demo data seeding is disabled.');
+  }
+
   await Promise.all([
     User.deleteMany({}),
     Department.deleteMany({}),
@@ -64,7 +69,7 @@ export async function seedAllData(): Promise<void> {
     { email: 'pharmacy@medcorehms.com', passwordHash, fullName: 'Neha Joshi', role: 'PHARMACIST', phone: '+91-9876500008' },
     { email: 'billing@medcorehms.com', passwordHash, fullName: 'Suresh Nair', role: 'BILLING', phone: '+91-9876500009' },
     { email: 'patient@medcorehms.com', passwordHash, fullName: 'Arjun Reddy', role: 'PATIENT', phone: '+91-9876500010' },
-  ]);
+  ].map((user) => ({ ...user, isDemo: true })));
 
   const userByEmail = new Map(users.map((u) => [u.email, u]));
 

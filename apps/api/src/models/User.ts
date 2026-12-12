@@ -15,6 +15,7 @@ export interface IUser extends Document {
   passwordHash: string;
   fullName: string;
   role: UserRole;
+  isDemo?: boolean;
   phone?: string;
   departmentId?: mongoose.Types.ObjectId;
   status: 'ACTIVE' | 'INACTIVE';
@@ -33,6 +34,7 @@ const userSchema = new Schema<IUser>(
       required: true,
       enum: ['ADMIN', 'DOCTOR', 'NURSE', 'RECEPTIONIST', 'LAB_TECH', 'PHARMACIST', 'BILLING', 'PATIENT'],
     },
+    isDemo: { type: Boolean, default: false },
     phone: { type: String, trim: true },
     departmentId: { type: Schema.Types.ObjectId, ref: 'Department' },
     status: { type: String, enum: ['ACTIVE', 'INACTIVE'], default: 'ACTIVE' },

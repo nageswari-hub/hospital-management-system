@@ -1,9 +1,10 @@
 import { createApp } from './app.js';
 import { connectDatabase } from './config/database.js';
-import { env } from './config/env.js';
+import { assertSafeProductionConfig, env } from './config/env.js';
 import { seedIfEmpty } from './seed/seedData.js';
 
 async function bootstrap() {
+  assertSafeProductionConfig();
   await connectDatabase();
   await seedIfEmpty();
 

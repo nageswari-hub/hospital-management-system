@@ -17,6 +17,8 @@ Run these commands from the repository root after `npm ci`:
 | Command | Scope |
 |---|---|
 | `npm test` | Entire API test suite |
+| `npm --workspace=apps/api run test:unit` | Billing metrics, patient portal metrics and production configuration |
+| `npm --workspace=apps/api run test:integration` | API workflow and HTTP security integration tests |
 | `npm run lint` | TypeScript type-checking for API and web workspaces |
 | `npm run build` | API compilation and web production build |
 | `npm audit --audit-level=high` | npm dependency audit at high severity and above |
@@ -27,6 +29,7 @@ Run these commands from the repository root after `npm ci`:
 |---|---|
 | `apps/api/src/tests/billingMetrics.test.ts` | Invoice totals, claim/invoice state transitions, billing summaries, analytics and transaction filtering |
 | `apps/api/src/tests/patientPortalMetrics.test.ts` | Patient portal KPIs, medical timeline, queue position, profile completion, photo validation, appointment slots and lab summaries |
+| `apps/api/src/tests/productionConfig.test.ts` | Production JWT/configuration guardrails and disabled demo seeding |
 | `apps/api/src/tests/httpSecurity.test.ts` | Helmet headers, normalized 404 response and configured CORS origin |
 | `apps/api/src/tests/api.test.ts` | Health endpoint, role-based access, pharmacy dispensing, invoice idempotency and demo-auth restrictions |
 | `apps/api/src/tests/appRoot.test.ts` | Root API status response and basic response contract |

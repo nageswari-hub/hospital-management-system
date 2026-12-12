@@ -2,9 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, 'feat/**', 'fix/**']
   pull_request:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -32,11 +30,20 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
+      - name: Install Linux native packages missing from the Windows-generated lockfile
+        run: |
+          rollup_version=$(node -p "require('./node_modules/rollup/package.json').optionalDependencies['@rollup/rollup-linux-x64-gnu']")
+          oxide_version=$(node -p "require('./node_modules/@tailwindcss/oxide/package.json').optionalDependencies['@tailwindcss/oxide-linux-x64-gnu']")
+          npm install --no-save --package-lock=false "@rollup/rollup-linux-x64-gnu@$rollup_version" "@tailwindcss/oxide-linux-x64-gnu@$oxide_version"
+
       - name: Typecheck
         run: npm run lint
 
-      - name: API tests
-        run: npm test
+      - name: Unit tests
+        run: npm --workspace=apps/api run test:unit
+
+      - name: Integration tests
+        run: npm --workspace=apps/api run test:integration
 
       - name: Production build
         run: npm run build
