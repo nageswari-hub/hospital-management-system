@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { authenticate } from '../middleware/auth.js';
+import { authenticate, requireRoles } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { getDbStatus } from '../config/database.js';
 import { Patient } from '../models/Patient.js';
@@ -19,7 +19,25 @@ export const dashboardRouter = Router();
 dashboardRouter.get(
   '/overview',
   authenticate,
+  requireRoles('ADMIN', 'DOCTOR', 'NURSE', 'RECEPTIONIST', 'LAB_TECH', 'PHARMACIST', 'BILLING', 'PATIENT'),
   asyncHandler(async (req, res) => {
+    if (req.user?.role === 'PATIENT') {
+      res.json({
+        data: {
+          dbStatus: getDbStatus(),
+          kpis: {},
+          charts: {
+            wardOccupancy: [],
+            departmentVisits: [],
+            revenueByDepartment: [],
+            labByCategory: [],
+            appointmentStatuses: [],
+          },
+          recentAudit: [],
+        },
+      });
+      return;
+    }
     const auditLimit = Math.min(30, Math.max(1, Number(req.query.auditLimit ?? 8) || 8));
     const [
       totalPatients,
@@ -147,21 +165,27 @@ dashboardRouter.get(
           lowStockMedicines,
           expiringSoonMedicines,
           pendingPrescriptions: pendingRx,
-          totalRevenueMinor,
-          totalOutstandingMinor,
+          totalRevenueMinor: req.user?.role === 'ADMIN' || req.user?.role === 'BILLING'
+            ? totalRevenueMinor
+            : 0,
+          totalOutstandingMinor: req.user?.role === 'ADMIN' || req.user?.role === 'BILLING'
+            ? totalOutstandingMinor
+            : 0,
           pendingClaims: claims.filter((c) => c.status === 'SUBMITTED' || c.status === 'UNDER_REVIEW').length,
         },
         charts: {
           wardOccupancy,
           departmentVisits,
-          revenueByDepartment,
+          revenueByDepartment: req.user?.role === 'ADMIN' || req.user?.role === 'BILLING'
+            ? revenueByDepartment
+            : [],
           labByCategory,
           appointmentStatuses: Array.from(apptStatusMap.entries()).map(([status, count]) => ({
             status,
             count,
           })),
         },
-        recentAudit,
+        recentAudit: req.user?.role === 'ADMIN' ? recentAudit : [],
       },
     });
   })

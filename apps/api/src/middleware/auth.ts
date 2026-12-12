@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
-import type { UserRole } from '../models/User.js';
+import { User, type UserRole } from '../models/User.js';
 
 export interface AuthPayload {
   userId: string;
@@ -26,7 +26,7 @@ export function signToken(payload: AuthPayload): string {
   });
 }
 
-export function authenticate(req: Request, res: Response, next: NextFunction): void {
+export async function authenticate(req: Request, res: Response, next: NextFunction): Promise<void> {
   const header = req.headers.authorization;
   if (!header || !header.startsWith('Bearer ')) {
     res.status(401).json({
@@ -36,14 +36,33 @@ export function authenticate(req: Request, res: Response, next: NextFunction): v
   }
 
   const token = header.slice(7).trim();
+  let decoded: AuthPayload;
   try {
-    const decoded = jwt.verify(token, env.jwtSecret) as AuthPayload;
-    req.user = decoded;
-    next();
+    decoded = jwt.verify(token, env.jwtSecret) as AuthPayload;
   } catch {
     res.status(401).json({
       error: { code: 'TOKEN_EXPIRED', message: 'Session expired or token invalid' },
     });
+    return;
+  }
+
+  try {
+    const user = await User.findById(decoded.userId).select('email fullName role status').lean();
+    if (!user || user.status !== 'ACTIVE') {
+      res.status(401).json({
+        error: { code: 'SESSION_INVALID', message: 'Account is inactive or no longer exists' },
+      });
+      return;
+    }
+    req.user = {
+      ...decoded,
+      email: user.email,
+      fullName: user.fullName,
+      role: user.role,
+    };
+    next();
+  } catch (err) {
+    next(err);
   }
 }
 

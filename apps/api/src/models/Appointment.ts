@@ -7,7 +7,7 @@ export interface IAppointment extends Document {
   departmentId: mongoose.Types.ObjectId;
   scheduledAt: Date;
   slotLabel: string;
-  visitType: 'OPD' | 'FOLLOW_UP' | 'EMERGENCY';
+  visitType: 'OPD' | 'FOLLOW_UP' | 'EMERGENCY' | 'TELEMEDICINE';
   priority: 'NORMAL' | 'URGENT' | 'EMERGENCY';
   status: 'SCHEDULED' | 'CHECKED_IN' | 'IN_CONSULTATION' | 'COMPLETED' | 'CANCELLED';
   reason: string;
@@ -22,7 +22,7 @@ const appointmentSchema = new Schema<IAppointment>(
     departmentId: { type: Schema.Types.ObjectId, ref: 'Department', required: true },
     scheduledAt: { type: Date, required: true },
     slotLabel: { type: String, required: true },
-    visitType: { type: String, enum: ['OPD', 'FOLLOW_UP', 'EMERGENCY'], default: 'OPD' },
+    visitType: { type: String, enum: ['OPD', 'FOLLOW_UP', 'EMERGENCY', 'TELEMEDICINE'], default: 'OPD' },
     priority: { type: String, enum: ['NORMAL', 'URGENT', 'EMERGENCY'], default: 'NORMAL' },
     status: {
       type: String,

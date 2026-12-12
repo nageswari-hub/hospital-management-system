@@ -8,6 +8,7 @@ import { Doctor } from '../models/Doctor.js';
 import { User } from '../models/User.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { recordAudit } from '../utils/audit.js';
+import { PatientSupportRequest } from '../models/PatientSupportRequest.js';
 
 export const adminRouter = Router();
 
@@ -19,9 +20,53 @@ const departmentSchema = z.object({
   phoneExtension: z.string().optional(),
 });
 
+const supportStatusSchema = z.object({
+  status: z.enum(['OPEN', 'IN_PROGRESS', 'RESOLVED']),
+});
+
+adminRouter.get(
+  '/support-requests',
+  authenticate,
+  requireRoles('ADMIN'),
+  asyncHandler(async (_req, res) => {
+    const requests = await PatientSupportRequest.find()
+      .populate('patientId', 'mrn fullName')
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .lean();
+    res.json({ data: requests });
+  })
+);
+
+adminRouter.patch(
+  '/support-requests/:id',
+  authenticate,
+  requireRoles('ADMIN'),
+  validateBody(supportStatusSchema),
+  asyncHandler(async (req, res) => {
+    const request = await PatientSupportRequest.findByIdAndUpdate(
+      req.params.id,
+      { status: req.body.status },
+      { new: true, runValidators: true }
+    );
+    if (!request) throw new ApiError(404, 'SUPPORT_REQUEST_NOT_FOUND', 'Support request not found');
+    await recordAudit({
+      actorId: req.user?.userId,
+      actorName: req.user?.fullName ?? 'Admin',
+      actorRole: 'ADMIN',
+      action: 'UPDATE_SUPPORT_REQUEST',
+      entityType: 'PatientSupportRequest',
+      entityId: String(request._id),
+      summary: `Updated support request to ${request.status}`,
+    });
+    res.json({ data: request });
+  })
+);
+
 adminRouter.get(
   '/departments',
   authenticate,
+  requireRoles('ADMIN', 'DOCTOR', 'NURSE', 'RECEPTIONIST', 'LAB_TECH', 'PHARMACIST', 'BILLING', 'PATIENT'),
   asyncHandler(async (req, res) => {
     const filter: Record<string, unknown> = {};
     if (req.query.active !== undefined) filter.active = req.query.active === 'true';
@@ -79,6 +124,7 @@ adminRouter.patch(
 adminRouter.get(
   '/doctors',
   authenticate,
+  requireRoles('ADMIN', 'DOCTOR', 'NURSE', 'RECEPTIONIST', 'LAB_TECH', 'PHARMACIST', 'BILLING', 'PATIENT'),
   asyncHandler(async (req, res) => {
     const filter: Record<string, unknown> = {};
     if (req.query.departmentId) filter.departmentId = String(req.query.departmentId);

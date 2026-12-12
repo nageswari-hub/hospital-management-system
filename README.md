@@ -10,8 +10,11 @@ Full-stack Hospital Management System built with **React 19 + TypeScript + Tailw
 5. **Lab & Diagnostics Dashboard** (`/dashboard/lab`) — Sample lifecycle (`ORDERED -> COLLECTED -> PROCESSING -> COMPLETED`) & critical flags
 6. **Pharmacy & Inventory Dashboard** (`/dashboard/pharmacy`) — E-Prescription fulfillment with atomic stock deduction & low-stock/expiry alerts
 7. **Billing & Insurance Claims Dashboard** (`/dashboard/billing`) — Minor-unit integer invoices, UPI/Card/Cash payments & TPA claims
-8. **Patient Health Portal Dashboard** (`/dashboard/patient`) — Self-service booking, lab reports, prescriptions & online bill payments
-9. **Phases & Tech Stack Blueprint** (`/architecture`) — Phase 0–6 tech stack, processors & deliverables
+8. **Patient Health Portal Dashboard** (`/dashboard/patient`) — Self-service booking, lab reports, prescriptions & bill payments
+
+The informational **Phases & Tech Stack Blueprint** is available at `/architecture`; it is not an operational dashboard.
+
+See [the hospital workflow review](docs/HOSPITAL_WORKFLOW.md) for role access, existing features, workflow gaps, implemented handoffs, and steps to review each workflow.
 
 ## Quick Start
 ```bash

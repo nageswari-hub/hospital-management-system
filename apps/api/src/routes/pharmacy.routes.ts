@@ -7,6 +7,7 @@ import { ApiError, asyncHandler } from '../middleware/errorHandler.js';
 import { Medicine } from '../models/Medicine.js';
 import { Prescription } from '../models/Prescription.js';
 import { recordAudit } from '../utils/audit.js';
+import { createServiceInvoice } from '../utils/serviceInvoice.js';
 
 export const pharmacyRouter = Router();
 
@@ -30,6 +31,7 @@ const restockSchema = z.object({
 pharmacyRouter.get(
   '/medicines',
   authenticate,
+  requireRoles('ADMIN', 'DOCTOR', 'PHARMACIST'),
   asyncHandler(async (_req, res) => {
     const medicines = await Medicine.find().sort({ name: 1 }).lean();
     res.json({ data: medicines });
@@ -91,10 +93,17 @@ pharmacyRouter.patch(
 pharmacyRouter.get(
   '/prescriptions',
   authenticate,
+  requireRoles('ADMIN', 'DOCTOR', 'PHARMACIST', 'PATIENT'),
   asyncHandler(async (req, res) => {
     const filter: Record<string, unknown> = {};
+    if (req.user?.role === 'PATIENT' && !req.user.patientId) {
+      throw new ApiError(403, 'FORBIDDEN', 'Patient identity is not linked');
+    }
     if (req.user?.role === 'PATIENT' && req.user.patientId) {
       filter.patientId = req.user.patientId;
+    } else if (req.user?.role === 'DOCTOR') {
+      if (!req.user.doctorId) throw new ApiError(403, 'FORBIDDEN', 'Doctor identity is not linked');
+      filter.doctorId = req.user.doctorId;
     }
     if (req.query.status) filter.status = req.query.status;
 
@@ -122,6 +131,7 @@ pharmacyRouter.post(
           throw new ApiError(409, 'ALREADY_PROCESSED', `Prescription is already ${rx.status}`);
         }
 
+        const charges: Array<{ name: string; quantity: number; unitPriceMinor: number }> = [];
         for (const item of rx.items) {
           const med = await Medicine.findById(item.medicineId).session(session);
           if (!med) {
@@ -136,6 +146,26 @@ pharmacyRouter.post(
           }
           med.stockQty -= item.quantity;
           await med.save({ session });
+          charges.push({
+            name: med.name,
+            quantity: item.quantity,
+            unitPriceMinor: med.unitPriceMinor,
+          });
+        }
+
+        const totalMinor = charges.reduce((sum, item) => sum + item.quantity * item.unitPriceMinor, 0);
+        if (totalMinor > 0) {
+          await createServiceInvoice({
+            sourceKey: `prescription:${rx._id}`,
+            patientId: rx.patientId,
+            departmentName: 'Pharmacy',
+            category: 'PHARMACY',
+            description: charges.map((item) => `${item.name} x${item.quantity}`).join(', '),
+            quantity: 1,
+            unitPriceMinor: totalMinor,
+            recordedByName: req.user?.fullName ?? 'Pharmacist',
+            session,
+          });
         }
 
         rx.status = 'DISPENSED';
@@ -167,6 +197,7 @@ import { generatePrescriptionPdfBuffer } from '../utils/invoicePdf.js';
 pharmacyRouter.get(
   '/prescriptions/:id/pdf',
   authenticate,
+  requireRoles('ADMIN', 'DOCTOR', 'PHARMACIST', 'PATIENT'),
   asyncHandler(async (req, res) => {
     const rx = await Prescription.findById(req.params.id)
       .populate('patientId', 'mrn fullName')
@@ -175,6 +206,9 @@ pharmacyRouter.get(
     if (!rx) throw new ApiError(404, 'PRESCRIPTION_NOT_FOUND', 'Prescription not found');
 
     const patient = rx.patientId as unknown as { _id?: unknown; fullName?: string; mrn?: string } | null;
+    if (req.user?.role === 'PATIENT' && !req.user.patientId) {
+      throw new ApiError(403, 'FORBIDDEN', 'Patient identity is not linked');
+    }
     if (req.user?.role === 'PATIENT' && String(patient?._id) !== req.user.patientId) {
       throw new ApiError(403, 'FORBIDDEN', 'Cannot download another patient prescription');
     }
